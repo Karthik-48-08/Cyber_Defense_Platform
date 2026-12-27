@@ -1,0 +1,18 @@
+title: Remote Desktop Protocol Connection
+id: b3e5f7a9-2d4c-4b6e-9f1a-1c2d3e4f5a67
+status: experimental
+description: Detects network connections on the RDP port, which may indicate lateral movement via remote desktop
+author: Aegis AI
+date: 2024/01/01
+tags:
+  - attack.t1021.001
+  - attack.lateral_movement
+logsource:
+  category: network_connection
+detection:
+  selection:
+    dst_port: 3389
+  condition: selection
+level: low
+falsepositives:
+  - Legitimate remote administration via RDP

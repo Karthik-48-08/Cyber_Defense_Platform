@@ -1,0 +1,31 @@
+title: Ingress Tool Transfer via LOLBins
+id: d5a7b9c1-4f6e-4d8a-9b3c-3e4f5a6b7c89
+status: experimental
+description: Detects use of built-in Windows utilities to download remote payloads, a common ingress tool transfer technique
+author: Aegis AI
+date: 2024/01/01
+tags:
+  - attack.t1105
+  - attack.command_and_control
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_certutil:
+    CommandLine|contains: 'certutil'
+    CommandLine|contains|all:
+      - '-urlcache'
+  selection_bitsadmin:
+    CommandLine|contains: 'bitsadmin'
+    CommandLine|contains|all:
+      - '/transfer'
+  selection_iwr:
+    CommandLine|contains:
+      - 'Invoke-WebRequest'
+      - 'IEX'
+      - 'DownloadString'
+      - 'DownloadFile'
+  condition: 1 of selection*
+level: high
+falsepositives:
+  - Legitimate software deployment or patch management scripts
