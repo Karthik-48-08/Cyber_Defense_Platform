@@ -74,12 +74,11 @@ class AgentTaskOut(BaseModel):
 # ── Request bodies ───────────────────────────────────────────────────────────
 
 class ApproveRequest(BaseModel):
-    notes: str = ""
-    approved_by: str
+    notes: str = Field("", max_length=512)
 
 
 class RejectRequest(BaseModel):
-    notes: str = ""
+    notes: str = Field("", max_length=512)
 
 
 class AnalyzeIncidentRequest(BaseModel):

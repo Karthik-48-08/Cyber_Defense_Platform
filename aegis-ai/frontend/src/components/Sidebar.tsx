@@ -18,6 +18,7 @@ interface SidebarCounts {
 
 const NAV = [
   { href: '/',           label: 'Dashboard',       icon: '🏠', countKey: null },
+  { href: '/applications', label: 'Applications',  icon: '▦', countKey: null },
   { href: '/alerts',     label: 'Alerts',           icon: '⚡', countKey: 'alerts' },
   { href: '/incidents',  label: 'Incidents',        icon: '🔴', countKey: 'incidents' },
   { href: '/tasks',      label: 'Agent Tasks',      icon: '⚙️', countKey: 'tasks' },

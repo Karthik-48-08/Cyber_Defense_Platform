@@ -12,10 +12,10 @@ import pytest
 import pytest_asyncio
 
 # Set test env vars before importing app modules
-os.environ.setdefault("POSTGRES_PASSWORD", "aegis_dev_password")
+os.environ.setdefault("POSTGRES_PASSWORD", "REDACTED")
 os.environ.setdefault("POSTGRES_DB", "aegis")
 os.environ.setdefault("POSTGRES_HOST", "localhost")
-os.environ.setdefault("NEO4J_PASSWORD", "aegis_dev_password")
+os.environ.setdefault("NEO4J_PASSWORD", "REDACTED")
 os.environ.setdefault(
     "JWT_SECRET_KEY",
     "test_secret_minimum_64_chars_long_for_testing_purposes_xxxxxxxxxxx"

@@ -21,6 +21,11 @@ from sklearn.preprocessing import StandardScaler
 logger = logging.getLogger(__name__)
 
 
+def make_isolation_forest(contamination: float = 0.05, seed: int = 42) -> IsolationForest:
+    """Share the existing Isolation Forest configuration with offline evaluation."""
+    return IsolationForest(n_estimators=100, contamination=contamination, random_state=seed, n_jobs=1)
+
+
 # ── Feature extraction ──────────────────────────────────────────────────────────
 
 class FeatureExtractor:
@@ -342,12 +347,7 @@ class MLAnomalyDetector:
         scaler = StandardScaler()
         X_scaled = scaler.fit_transform(X)
 
-        clf = IsolationForest(
-            n_estimators=100,
-            contamination=self.contamination,
-            random_state=42,
-            n_jobs=1,
-        )
+        clf = make_isolation_forest(self.contamination)
         clf.fit(X_scaled)
 
         state.scaler = scaler

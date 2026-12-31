@@ -148,9 +148,19 @@ class TestApprovalNode:
 
 class TestExecuteNode:
     @pytest.mark.asyncio
+    async def test_consequential_step_requires_recorded_approval(self):
+        state: OrchestratorState = {
+            "incident": INCIDENT,
+            "playbook_steps": [{"action_type": "block_ip"}],
+        }
+        with pytest.raises(PermissionError, match="require approval"):
+            await execute_node(state)
+
+    @pytest.mark.asyncio
     async def test_execute_node_runs_all_steps(self):
         state: OrchestratorState = {
             "incident": INCIDENT,
+            "approved_by": "Synthetic SOC reviewer",
             "playbook_steps": [
                 {"action_type": "block_ip", "target": "asset-abc", "parameters": {}},
                 {"action_type": "notify_soc", "target": "asset-abc", "parameters": {}},
@@ -221,16 +231,13 @@ class TestReportNode:
 
 class TestRunPipeline:
     @pytest.mark.asyncio
-    async def test_automated_pipeline_runs_to_completion(self):
-        """critical severity → automated → full pipeline completes."""
+    async def test_pipeline_waits_for_approval_for_consequential_steps(self):
+        """A consequential playbook waits even when triage recommends automation."""
         final = await run_pipeline(INCIDENT)
-        assert "triage" in final
+        assert final["triage"]["recommended_response_tier"] == "automated"
         assert "selected_playbook" in final
-        # For automated tier, actions_results and final_report are populated
-        triage = final.get("triage", {})
-        if triage.get("recommended_response_tier") == "automated":
-            assert len(final.get("actions_results", [])) > 0
-            assert "final_report" in final
+        assert not final.get("actions_results")
+        assert not final.get("final_report")
 
     @pytest.mark.asyncio
     async def test_supervised_pipeline_stops_at_approval(self):

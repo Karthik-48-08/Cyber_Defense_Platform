@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     SERVICE_NAME: str = "threat-intel-service"
     SERVICE_PORT: int = 8009
 
-    DATABASE_URL: str = "postgresql+asyncpg://aegis:aegis_dev_password@localhost:5432/aegis"
+    DATABASE_URL: str = "postgresql+asyncpg://aegis:REDACTED@localhost:5432/aegis"
     REDIS_URL: str = "redis://localhost:6379"
 
     # AlienVault OTX

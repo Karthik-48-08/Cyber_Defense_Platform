@@ -13,6 +13,9 @@ venv/
 # Node
 node_modules/
 **/node_modules/
+**/ml-artifacts/
+/.lab-auth/
+/.lab-runtime/
 .next/
 **/.next/
 

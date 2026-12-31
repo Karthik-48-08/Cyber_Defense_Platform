@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Field Supply is a local demo storefront for everyday outdoor gear.">
+  <title>Field Supply — Everyday outdoor gear</title>
+  <link rel="stylesheet" href="/store.css">
+  <script type="module" src="/store.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="Field Supply home"><span class="brand-mark" aria-hidden="true">↗</span> Field Supply</a>
+      <nav aria-label="Store navigation">
+        <a class="shop-link" href="#collection">Shop</a>
+        <button class="nav-button" id="account" type="button">Sign in</button>
+        <button class="nav-button bag-button" id="open-cart" type="button">Bag <span id="bag-count">0</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Gear for<br>getting out.</h1>
+        <p>Practical outdoor essentials for unplanned afternoons and weekends away.</p>
+        <a class="button button-light" href="#collection">Shop the collection <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="hero-photo" role="img" aria-label="Forest-green Ridge Bottle in a sunlit studio"></div>
+    </section>
+
+    <section class="collection" id="collection" aria-labelledby="collection-title">
+      <div class="section-heading"><h2 id="collection-title">The collection</h2><span id="product-count"></span></div>
+      <p id="catalog-status" role="status">Loading the catalog…</p>
+      <div class="product-grid" id="products"></div>
+    </section>
+  </main>
+
+  <footer class="container site-footer"><span>Field Supply</span><span>Local demo · Mock orders only</span></footer>
+  <p class="toast" id="notice" role="status" hidden></p>
+
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <div class="dialog-heading"><h2 id="account-title">Your account</h2><button type="button" class="close" data-close="account-dialog" aria-label="Close account dialog">×</button></div>
+    <div id="signed-in" hidden><p id="account-email"></p><button class="button" id="sign-out" type="button">Sign out</button></div>
+    <form id="auth-form">
+      <p>Use a fictional <strong>@example.test</strong> email and a demo password.</p>
+      <label>Email <input autocomplete="username" name="email" type="email" placeholder="camper@example.test" required maxlength="96"></label>
+      <label>Password <input autocomplete="current-password" name="password" type="password" required minlength="10" maxlength="128"></label>
+      <button class="button full" id="auth-submit" type="submit">Sign in</button>
+      <button class="text-button" id="auth-mode" type="button">Create an account</button>
+    </form>
+    <p class="dialog-message" id="account-message" role="status"></p>
+  </dialog>
+
+  <dialog id="cart-dialog" aria-labelledby="cart-title">
+    <div class="dialog-heading"><h2 id="cart-title">Your bag</h2><button type="button" class="close" data-close="cart-dialog" aria-label="Close bag dialog">×</button></div>
+    <div id="cart-lines"></div>
+    <div class="cart-total"><span>Total</span><strong id="cart-total">$0.00</strong></div>
+    <button class="button full" id="place-order" type="button">Place mock order</button>
+    <p class="dialog-message" id="order-message" role="status"></p>
+  </dialog>
+</body>
+</html>

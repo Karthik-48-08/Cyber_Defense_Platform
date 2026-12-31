@@ -10,10 +10,14 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any, Optional
 
 from app.config import settings
 from app.database import get_db_context
+from app.models import SimulationDetectionTiming
+from app.simulation.receipts import claim_application_event
+from app.telemetry import MONITORED_APPLICATIONS, detection_event
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +67,12 @@ class KafkaPublisher:
             "last_seen": incident.last_seen.isoformat() if incident.last_seen else None,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
+        run_id = (getattr(incident, "extra_data", None) or {}).get("simulation_run_id")
+        if run_id:
+            payload["simulation_run_id"] = run_id
+        payload["application_ids"] = [
+            item["application_id"] for item in MONITORED_APPLICATIONS if item["asset_id"] in incident.affected_assets
+        ]
         await self._send("aegis.incidents.created", payload, key=str(incident.id))
 
     async def _send(self, topic: str, payload: dict, key: Optional[str] = None) -> None:
@@ -81,9 +91,10 @@ class TelemetryConsumer:
     and feeds them through the detection pipeline.
     """
 
-    def __init__(self, pipeline, publisher: KafkaPublisher):
+    def __init__(self, pipeline, publisher: KafkaPublisher, application_shadow=None):
         self.pipeline = pipeline
         self.publisher = publisher
+        self.application_shadow = application_shadow
         self._consumer = None
         self._running = False
 
@@ -95,7 +106,7 @@ class TelemetryConsumer:
                 bootstrap_servers=settings.kafka_bootstrap_servers,
                 group_id=settings.kafka_consumer_group,
                 value_deserializer=lambda v: json.loads(v.decode("utf-8")),
-                auto_offset_reset="latest",
+                auto_offset_reset="earliest",
                 enable_auto_commit=True,
                 max_poll_records=50,
             )
@@ -130,10 +141,23 @@ class TelemetryConsumer:
 
     async def _process_message(self, event: dict[str, Any]) -> None:
         """Process a single telemetry event through the pipeline."""
+        event = detection_event(event)
         async with get_db_context() as db:
+            if not await claim_application_event(db, event):
+                return
+            timing = (datetime.now(timezone.utc), perf_counter()) if event.get("simulation_run_id") else None
             alerts = await self.pipeline.process_event(event, db)
-            for alert_data in alerts:
-                await self.publisher.publish_alert(alert_data)
+            if timing:
+                started_at, started = timing
+                db.add(SimulationDetectionTiming(run_id=event["simulation_run_id"], occurrence_id=event["occurrence_id"],
+                    started_at=started_at, finished_at=datetime.now(timezone.utc), duration_ms=(perf_counter() - started) * 1000))
+            incidents = db.info.pop("simulation_incidents", [])
+        for incident, alert_ids in incidents:
+            await self.publisher.publish_incident(incident, alert_ids=alert_ids)
+        for alert_data in alerts:
+            await self.publisher.publish_alert(alert_data)
+        if self.application_shadow is not None:
+            await self.application_shadow.record(event, alerts)
 
     async def _sweep_loop(self) -> None:
         """Periodically emit incidents from expired correlation buckets."""
@@ -143,6 +167,9 @@ class TelemetryConsumer:
                 incidents = await self.pipeline.correlator.sweep_expired()
                 async with get_db_context() as db:
                     for corr_incident in incidents:
+                        if corr_incident.correlation_key.startswith("simulation:"):
+                            await self.pipeline._persist_incident(corr_incident, None, db)
+                            continue
                         from app.models import Alert, Incident, IncidentStatus
                         from app.pipeline import SEVERITY_MAP
                         severity = SEVERITY_MAP.get(corr_incident.severity)
@@ -161,5 +188,8 @@ class TelemetryConsumer:
                         db.add(incident)
                         await db.flush()
                         await self.publisher.publish_incident(incident, alert_ids=corr_incident.alert_ids)
+                    simulations = db.info.pop("simulation_incidents", [])
+                for incident, alert_ids in simulations:
+                    await self.publisher.publish_incident(incident, alert_ids=alert_ids)
             except Exception as exc:
                 logger.error("Sweep loop error: %s", exc)

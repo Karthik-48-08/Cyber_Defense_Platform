@@ -1,0 +1,209 @@
+{
+  "incident_id": "70c0e091-e6de-4f54-ad1b-e4f9e639f986",
+  "application_ids": [
+    "aegis-demo-store"
+  ],
+  "simulation_run_id": "fad1ff1e-68c5-4440-9747-01b911209458",
+  "severity": "low",
+  "investigation": {
+    "timeline": [
+      {
+        "id": "6576af921ca390c72fdd0abf7778ff9b",
+        "occurrence_id": "0aa984f3-1060-4259-8b78-725eb9ad7586",
+        "timestamp": "2026-12-31T06:37:26.840690+00:00",
+        "asset_id": "aegis-demo-store-local",
+        "application_id": "aegis-demo-store",
+        "simulation_run_id": "fad1ff1e-68c5-4440-9747-01b911209458",
+        "category": "authentication",
+        "operation": "login",
+        "outcome": "success",
+        "features": {},
+        "alert_ids": []
+      },
+      {
+        "id": "38c1eca8a7ed2c240e9e869e6bb817a5",
+        "occurrence_id": "47f02251-5792-438a-860b-d76b0c41fb12",
+        "timestamp": "2026-12-31T06:37:26.841690+00:00",
+        "asset_id": "aegis-demo-store-local",
+        "application_id": "aegis-demo-store",
+        "simulation_run_id": "fad1ff1e-68c5-4440-9747-01b911209458",
+        "category": "authentication",
+        "operation": "login",
+        "outcome": "rate_limited",
+        "features": {},
+        "alert_ids": [
+          "bcf0d2fc-5471-494c-8f6b-8b6814cf5da1"
+        ]
+      },
+      {
+        "id": "cbcfa2f2475cb475ffb8838b35a53d15",
+        "occurrence_id": "9534c609-1a8b-4b6a-a470-a4d0fdbbeb1a",
+        "timestamp": "2026-12-31T06:37:26.842690+00:00",
+        "asset_id": "aegis-demo-store-local",
+        "application_id": "aegis-demo-store",
+        "simulation_run_id": "fad1ff1e-68c5-4440-9747-01b911209458",
+        "category": "authentication",
+        "operation": "login",
+        "outcome": "rate_limited",
+        "features": {},
+        "alert_ids": [
+          "05f9c293-70da-471e-97de-e0f7ec056e8e"
+        ]
+      },
+      {
+        "id": "af3d2606a60660db422380591ece8652",
+        "occurrence_id": "64687bf2-18b5-497d-a59a-17cb670051cf",
+        "timestamp": "2026-12-31T06:37:26.843690+00:00",
+        "asset_id": "aegis-demo-store-local",
+        "application_id": "aegis-demo-store",
+        "simulation_run_id": "fad1ff1e-68c5-4440-9747-01b911209458",
+        "category": "authentication",
+        "operation": "login",
+        "outcome": "success",
+        "features": {},
+        "alert_ids": []
+      }
+    ],
+    "confirmed_event_ids": [
+      "38c1eca8a7ed2c240e9e869e6bb817a5",
+      "cbcfa2f2475cb475ffb8838b35a53d15"
+    ],
+    "uncertainty": "Observed outcomes and rule matches establish the recorded activity. Intent, compromise and downstream impact are unverified."
+  },
+  "alerts": [
+    {
+      "id": "05f9c293-70da-471e-97de-e0f7ec056e8e",
+      "rule_id": "4d2fc9e7-836a-4ac1-94e5-4d0076f0c8b1",
+      "asset_id": "aegis-demo-store-local",
+      "application_id": "aegis-demo-store",
+      "severity": "low",
+      "event_id": "cbcfa2f2475cb475ffb8838b35a53d15",
+      "timestamp": "2026-12-31T06:37:26.842690+00:00",
+      "origin": "sigma"
+    },
+    {
+      "id": "bcf0d2fc-5471-494c-8f6b-8b6814cf5da1",
+      "rule_id": "4d2fc9e7-836a-4ac1-94e5-4d0076f0c8b1",
+      "asset_id": "aegis-demo-store-local",
+      "application_id": "aegis-demo-store",
+      "severity": "low",
+      "event_id": "38c1eca8a7ed2c240e9e869e6bb817a5",
+      "timestamp": "2026-12-31T06:37:26.841690+00:00",
+      "origin": "sigma"
+    }
+  ],
+  "knowledge": [
+    {
+      "id": "auth-review-v1",
+      "title": "Review authentication anomalies",
+      "excerpt": "Compare throttled sign-ins with successful controls and the configured rate-limit policy. A throttle event records an outcome and does not establish account compromise.",
+      "kind": "defensive_guidance",
+      "incident_id": null,
+      "source": "/api/v1/investigation-knowledge/auth-review-v1",
+      "similarity": 0.7071
+    },
+    {
+      "id": "playbook-brute-force-v1",
+      "title": "Aegis brute-force response playbook",
+      "excerpt": "The brute_force_response playbook starts from reviewed authentication evidence. Review the evidence and wait for approval before any simulated containment or account action.",
+      "kind": "defensive_guidance",
+      "incident_id": null,
+      "source": "/api/v1/investigation-knowledge/playbook-brute-force-v1",
+      "similarity": 0.7071
+    },
+    {
+      "id": "lab-ca5c285c-4fd4-401b-b1b6-3a449942a936",
+      "title": "Prior laboratory incident",
+      "excerpt": "A prior laboratory incident contained verified authentication telemetry.",
+      "kind": "laboratory_incident",
+      "incident_id": "ca5c285c-4fd4-401b-b1b6-3a449942a936",
+      "source": "/api/v1/investigations/ca5c285c-4fd4-401b-b1b6-3a449942a936/report",
+      "similarity": 1
+    }
+  ],
+  "explanation": {
+    "mode": "deterministic",
+    "severity": "low",
+    "findings": [
+      {
+        "alert_id": "05f9c293-70da-471e-97de-e0f7ec056e8e",
+        "rule_id": "4d2fc9e7-836a-4ac1-94e5-4d0076f0c8b1",
+        "severity": "low",
+        "event_id": "cbcfa2f2475cb475ffb8838b35a53d15",
+        "statement": "The rule matched a rate-limited authentication outcome."
+      },
+      {
+        "alert_id": "bcf0d2fc-5471-494c-8f6b-8b6814cf5da1",
+        "rule_id": "4d2fc9e7-836a-4ac1-94e5-4d0076f0c8b1",
+        "severity": "low",
+        "event_id": "38c1eca8a7ed2c240e9e869e6bb817a5",
+        "statement": "The rule matched a rate-limited authentication outcome."
+      }
+    ],
+    "summary": "2 persisted findings; 2 linked to verified source events.",
+    "guidance_ids": [
+      "auth-review-v1",
+      "playbook-brute-force-v1",
+      "lab-ca5c285c-4fd4-401b-b1b6-3a449942a936"
+    ],
+    "uncertainty": "Observed outcomes and rule matches establish the recorded activity. Intent, compromise and downstream impact are unverified.",
+    "model_status": "disabled"
+  },
+  "response": {
+    "simulated": true,
+    "status": "completed",
+    "actions": [
+      {
+        "action_type": "kill_process",
+        "status": "success",
+        "simulated": true,
+        "executed_at": "2026-12-31T06:37:40.243173+00:00"
+      },
+      {
+        "action_type": "isolate_host",
+        "status": "success",
+        "simulated": true,
+        "executed_at": "2026-12-31T06:37:40.245008+00:00"
+      },
+      {
+        "action_type": "collect_logs",
+        "status": "success",
+        "simulated": true,
+        "executed_at": "2026-12-31T06:37:40.247096+00:00"
+      },
+      {
+        "action_type": "notify_soc",
+        "status": "success",
+        "simulated": true,
+        "executed_at": "2026-12-31T06:37:40.248755+00:00"
+      }
+    ]
+  },
+  "audit": [
+    {
+      "stage": "proposed",
+      "actor_role": null,
+      "occurred_at": "2026-12-31T06:37:39.059542+00:00"
+    },
+    {
+      "stage": "pending_approval",
+      "actor_role": null,
+      "occurred_at": "2026-12-31T06:37:39.060059+00:00"
+    },
+    {
+      "stage": "approved",
+      "actor_role": "soc_lead",
+      "occurred_at": "2026-12-31T06:37:40.164063+00:00"
+    },
+    {
+      "stage": "simulating",
+      "actor_role": "soc_lead",
+      "occurred_at": "2026-12-31T06:37:40.165549+00:00"
+    },
+    {
+      "stage": "simulated_execution",
+      "actor_role": "soc_lead",
+      "occurred_at": "2026-12-31T06:37:40.249443+00:00"
+    }
+  ]
+}

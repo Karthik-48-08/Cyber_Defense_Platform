@@ -1,4 +1,16 @@
-# Aegis AI — Autonomous Cyber Defense Operating System
+# Project Aegis
+
+The verified academic lab connects two monitored applications to Aegis SOC, Sigma and shadow ML detection, LangGraph investigation and authenticated simulated response.
+
+- [Windows startup and recovery](docs/final/startup.md)
+- [Technical report and implemented architecture](docs/final/technical-report.md)
+- [College panel demonstration runbook](docs/final/college-demo.md)
+- [Measured system performance](docs/final/performance.md)
+- [Final ML evaluation](docs/final/ml-results.md)
+
+## Original platform roadmap
+
+The sections below describe the broader repository design. Use the final technical report for the implementation and verification scope.
 
 > An AI-first cybersecurity platform for autonomous threat detection, investigation, and response.
 
@@ -53,7 +65,7 @@ PYTHONPATH=../../shared/python uvicorn app.main:app --reload --port 8000
 ### 3. Explore the API
 
 - **API Docs**: http://localhost:8000/docs
-- **Default admin**: `admin@aegis.local` / `AegisAdmin@2024!`
+- **Default admin**: `admin@aegis.local` / `REDACTED`
 - **Neo4j Browser**: http://localhost:7474
 - **Elasticsearch**: http://localhost:9200
 

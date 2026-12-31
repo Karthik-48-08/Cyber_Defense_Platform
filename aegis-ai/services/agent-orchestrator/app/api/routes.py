@@ -3,9 +3,10 @@ Agent Orchestrator API routes.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
@@ -13,9 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import kafka
 from app.agents.playbooks import PlaybookEngine
+from app.auth import Actor, analyst, reviewer
+from app.config import get_settings
 from app.database import get_db
 from app.graph.workflow import run_pipeline
-from app.models import ActionLog, AgentTask, TaskStatus
+from app.models import ActionLog, AgentTask, ResponseAudit, TaskStatus
+from app.response_audit import record_response
 from app.schemas import (
     ActionLogOut,
     AgentTaskOut,
@@ -32,8 +36,11 @@ logger = logging.getLogger(__name__)
 
 # ── Helper: load task or 404 ─────────────────────────────────────────────────
 
-async def _get_task_or_404(task_id: str, db: AsyncSession) -> AgentTask:
-    result = await db.execute(select(AgentTask).where(AgentTask.id == task_id))
+async def _get_task_or_404(task_id: str, db: AsyncSession, *, lock: bool = False) -> AgentTask:
+    query = select(AgentTask).where(AgentTask.id == task_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    result = await db.execute(query)
     task = result.scalar_one_or_none()
     if task is None:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
@@ -65,8 +72,7 @@ async def _save_action_logs(
 async def _run_and_store(incident: dict[str, Any], db: AsyncSession) -> AgentTask:
     """
     Run the full agent pipeline and store results in the database.
-    - automated tier → execute immediately, status=completed
-    - supervised/manual → status=pending_approval, publish to aegis.response.proposed
+    New response proposals always enter authenticated review.
     """
     # Initial task record
     task = AgentTask(
@@ -79,6 +85,7 @@ async def _run_and_store(incident: dict[str, Any], db: AsyncSession) -> AgentTas
     )
     db.add(task)
     await db.flush()  # get task.id
+    record_response(db, task, "proposed")
     task.extra_data = incident
     # Run triage + playbook selection
     from app.graph.workflow import (
@@ -100,38 +107,16 @@ async def _run_and_store(incident: dict[str, Any], db: AsyncSession) -> AgentTas
     state = await triage_node(initial)
     state = await playbook_node(state)
 
-    triage = state.get("triage") or {}
-    tier = triage.get("recommended_response_tier", "supervised")
+    triage = {**(state.get("triage") or {}), "recommended_response_tier": "supervised"}
+    tier = "supervised"
 
     task.triage = triage
     task.selected_playbook = state.get("selected_playbook")
     task.playbook_steps = state.get("playbook_steps")
 
-    if tier == "automated":
-        task.status = TaskStatus.EXECUTING
-        await db.flush()
-
-        from app.graph.workflow import execute_node, report_node
-
-        state = await execute_node(state)
-        state = await report_node(state)
-
-        task.actions_results = state.get("actions_results")
-        task.status = TaskStatus.COMPLETED
-
-        if state.get("actions_results"):
-            await _save_action_logs(task.id, state["actions_results"], db)
-
-        await kafka.publish(
-            "aegis.agents.results",
-            {"task_id": task.id, "final_report": state.get("final_report")},
-            key=task.id,
-        )
-
-    else:
-        # supervised / manual → pending human approval
-        task.status = TaskStatus.PENDING_APPROVAL
-        await kafka.publish(
+    record_response(db, task, "pending_approval", previous="proposed")
+    await db.commit()
+    await kafka.publish(
             "aegis.response.proposed",
             {
                 "task_id": task.id,
@@ -141,9 +126,7 @@ async def _run_and_store(incident: dict[str, Any], db: AsyncSession) -> AgentTas
                 "triage": triage,
             },
             key=task.id,
-        )
-
-    await db.commit()
+    )
     await db.refresh(task)
     return task
 
@@ -199,6 +182,7 @@ async def get_stats(db: AsyncSession = Depends(get_db)) -> StatsResponse:
 async def list_tasks(
     status: Optional[str] = Query(None),
     severity: Optional[str] = Query(None),
+    incident_id: str | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
@@ -214,6 +198,8 @@ async def list_tasks(
 
     if severity:
         stmt = stmt.where(AgentTask.severity == severity)
+    if incident_id:
+        stmt = stmt.where(AgentTask.incident_id == incident_id)
 
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total_result = await db.execute(count_stmt)
@@ -255,9 +241,10 @@ async def get_task_actions(
 
 @router.patch("/api/v1/tasks/{task_id}/approve", response_model=AgentTaskOut)
 async def approve_task(
-    task_id: str, body: ApproveRequest, db: AsyncSession = Depends(get_db)
+    task_id: str, body: ApproveRequest, actor: Annotated[Actor, Depends(reviewer)],
+    db: AsyncSession = Depends(get_db)
 ) -> AgentTaskOut:
-    task = await _get_task_or_404(task_id, db)
+    task = await _get_task_or_404(task_id, db, lock=True)
 
     if task.status != TaskStatus.PENDING_APPROVAL:
         raise HTTPException(
@@ -267,25 +254,25 @@ async def approve_task(
 
     task.status = TaskStatus.APPROVED
     task.approval_notes = body.notes
-    task.approved_by = body.approved_by
+    task.approved_by = actor.username
     task.approved_at = datetime.now(tz=timezone.utc)
-    await db.commit()
-    await db.refresh(task)
-
-    # Trigger execution asynchronously (best-effort)
+    record_response(db, task, "approved", actor=actor, previous="pending_approval")
+    # Claim execution in the same transaction as approval.
     try:
-        await _execute_approved_task(task, db)
-    except Exception as exc:
-        logger.error("Auto-execution after approval failed: %s", exc)
+        await _execute_approved_task(task, db, actor)
+    except Exception:
+        logger.error("Simulation transaction failed for task %s", task.id)
+        raise
 
     return AgentTaskOut.model_validate(task)
 
 
 @router.patch("/api/v1/tasks/{task_id}/reject", response_model=AgentTaskOut)
 async def reject_task(
-    task_id: str, body: RejectRequest, db: AsyncSession = Depends(get_db)
+    task_id: str, body: RejectRequest, actor: Annotated[Actor, Depends(reviewer)],
+    db: AsyncSession = Depends(get_db)
 ) -> AgentTaskOut:
-    task = await _get_task_or_404(task_id, db)
+    task = await _get_task_or_404(task_id, db, lock=True)
 
     if task.status not in (TaskStatus.PENDING_APPROVAL, TaskStatus.APPROVED):
         raise HTTPException(
@@ -293,13 +280,15 @@ async def reject_task(
             detail=f"Cannot reject task with status={task.status.value}",
         )
 
+    previous = task.status.value
     task.status = TaskStatus.REJECTED
     task.approval_notes = body.notes
+    record_response(db, task, "rejected", actor=actor, previous=previous)
     await db.commit()
 
     await kafka.publish(
         "aegis.response.proposed",
-        {"task_id": task.id, "action": "cancelled", "reason": body.notes},
+        {"task_id": task.id, "action": "cancelled"},
         key=task.id,
     )
 
@@ -309,10 +298,10 @@ async def reject_task(
 
 @router.post("/api/v1/tasks/{task_id}/execute", response_model=AgentTaskOut)
 async def execute_task(
-    task_id: str, db: AsyncSession = Depends(get_db)
+    task_id: str, actor: Annotated[Actor, Depends(reviewer)], db: AsyncSession = Depends(get_db)
 ) -> AgentTaskOut:
     """Manually trigger execution of an approved task."""
-    task = await _get_task_or_404(task_id, db)
+    task = await _get_task_or_404(task_id, db, lock=True)
 
     if task.status != TaskStatus.APPROVED:
         raise HTTPException(
@@ -320,14 +309,21 @@ async def execute_task(
             detail=f"Task must be in approved status (status={task.status.value})",
         )
 
-    await _execute_approved_task(task, db)
+    approval = await db.scalar(select(ResponseAudit.id).where(
+        ResponseAudit.task_id == task.id, ResponseAudit.stage == "approved",
+        ResponseAudit.actor_id.is_not(None)).limit(1))
+    if approval is None:
+        raise HTTPException(409, "Authenticated approval is required")
+    await _execute_approved_task(task, db, actor)
     await db.refresh(task)
     return AgentTaskOut.model_validate(task)
 
 
-async def _execute_approved_task(task: AgentTask, db: AsyncSession) -> None:
+async def _execute_approved_task(task: AgentTask, db: AsyncSession, actor: Actor) -> None:
     """Run the executor for an approved task and update the DB record."""
     from app.graph.workflow import execute_node, report_node
+    if task.status != TaskStatus.APPROVED or not task.approved_by or not task.approved_at:
+        raise HTTPException(status_code=409, detail="Recorded approval is required")
 
     incident = dict(task.extra_data or {})
     if not incident.get("id") and not incident.get("incident_id"):
@@ -339,41 +335,54 @@ async def _execute_approved_task(task: AgentTask, db: AsyncSession) -> None:
         "selected_playbook": task.selected_playbook or "",
         "playbook_steps": task.playbook_steps or [],
         "task_id": task.id,
+        "approved_by": task.approved_by,
+        "simulation_only": True,
         "actions_results": [],
         "final_report": {},
         "error": None,
     }
 
     task.status = TaskStatus.EXECUTING
+    record_response(db, task, "simulating", actor=actor, previous="approved")
     await db.commit()
 
     try:
-        state = await execute_node(state)
-        state = await report_node(state)
-
+        state = await asyncio.wait_for(execute_node(state), timeout=get_settings().execution_timeout)
         task.actions_results = state.get("actions_results")
-        task.status = TaskStatus.COMPLETED
+        successful = bool(task.actions_results) and all(
+            result.get("status") == "success" for result in task.actions_results
+        )
+        task.status = TaskStatus.COMPLETED if successful else TaskStatus.FAILED
+        record_response(db, task, "simulated_execution" if successful else "failed_execution",
+                        actor=actor, previous="executing")
 
         if state.get("actions_results"):
             await _save_action_logs(task.id, state["actions_results"], db)
 
+        await db.commit()
+        try:
+            state = await asyncio.wait_for(report_node(state), timeout=20)
+        except asyncio.TimeoutError:
+            logger.warning("Detection status sync timed out for task %s", task.id)
         await kafka.publish(
             "aegis.agents.results",
             {"task_id": task.id, "final_report": state.get("final_report")},
             key=task.id,
         )
 
-    except Exception as exc:
-        logger.error("Task execution failed for %s: %s", task.id, exc)
-        task.status = TaskStatus.FAILED
-        task.extra_data = (task.extra_data or {}) | {"execution_error": str(exc)}
+    except Exception:
+        logger.error("Simulation failed for task %s", task.id)
+        if task.status == TaskStatus.EXECUTING:
+            task.status = TaskStatus.FAILED
+            record_response(db, task, "failed_execution", actor=actor, previous="executing",
+                            reason="Simulation did not complete.")
 
     await db.commit()
 
 
 @router.post("/api/v1/incidents/analyze", response_model=AgentTaskOut)
 async def analyze_incident(
-    body: AnalyzeIncidentRequest, db: AsyncSession = Depends(get_db)
+    body: AnalyzeIncidentRequest, actor: Annotated[Actor, Depends(analyst)], db: AsyncSession = Depends(get_db)
 ) -> AgentTaskOut:
     """
     Submit an incident dict directly, run the full pipeline, return task.
@@ -393,6 +402,14 @@ async def analyze_incident(
     await db.refresh(task)
 
     return AgentTaskOut.model_validate(task)
+
+
+@router.get("/api/v1/tasks/{task_id}/audit")
+async def task_audit(task_id: str, actor: Annotated[Actor, Depends(analyst)], db: AsyncSession = Depends(get_db)):
+    await _get_task_or_404(task_id, db)
+    rows = await db.scalars(select(ResponseAudit).where(ResponseAudit.task_id == task_id).order_by(ResponseAudit.id))
+    keys = ("id", "stage", "previous_status", "actor_id", "actor_name", "actor_role", "reason", "occurred_at")
+    return [{key: getattr(row, key) for key in keys} for row in rows]
 
 
 @router.get("/api/v1/playbooks")

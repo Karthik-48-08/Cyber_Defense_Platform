@@ -16,7 +16,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.database import engine
+from app.database import engine, get_db_context
+from app.rule_catalog import synchronize
 from app.models import Base
 from app.engines.sigma_engine import SigmaRuleEngine
 from app.engines.ml_engine import MLAnomalyDetector
@@ -25,6 +26,10 @@ from app.engines.correlator import AlertCorrelator
 from app.pipeline import DetectionPipeline
 from app.kafka import KafkaPublisher, TelemetryConsumer
 from app.api.routes import router, set_pipeline
+from app.api.simulations import router as simulations_router
+from app.api.ml import router as ml_router
+from app.offline_ml.shadow import ShadowModel
+from app.simulation.engine import simulation_engine
 
 logging.basicConfig(
     level=logging.DEBUG if settings.debug else logging.INFO,
@@ -44,6 +49,7 @@ async def lifespan(app: FastAPI):
     # ── DB tables ──────────────────────────────────────────────────────────────
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    await simulation_engine.recover()
     logger.info("Database tables ready")
 
     # ── Sigma rules ────────────────────────────────────────────────────────────
@@ -84,9 +90,18 @@ async def lifespan(app: FastAPI):
         kafka_publisher=_publisher,
     )
     set_pipeline(pipeline)
+    async with get_db_context() as db:
+        pipeline.rule_policy = await synchronize(db, sigma.all_rules())
 
     # ── Consumer ───────────────────────────────────────────────────────────────
-    _consumer = TelemetryConsumer(pipeline=pipeline, publisher=_publisher)
+    app.state.application_shadow = None
+    if settings.application_ml_shadow_enabled:
+        try:
+            app.state.application_shadow = ShadowModel.from_directory(settings.application_ml_artifact_dir)
+        except Exception:
+            logger.warning("Application shadow scoring unavailable; continuing with the existing detector")
+    _consumer = TelemetryConsumer(pipeline=pipeline, publisher=_publisher,
+                                  application_shadow=app.state.application_shadow)
     await _consumer.start()
 
     logger.info("Detection Engine ready on port %d", settings.service_port)
@@ -94,6 +109,7 @@ async def lifespan(app: FastAPI):
     yield  # ── serve ──────────────────────────────────────────────────────────
 
     # Teardown
+    await simulation_engine.stop()
     if _consumer:
         await _consumer.stop()
     if _publisher:
@@ -118,6 +134,8 @@ app.add_middleware(
 )
 
 app.include_router(router, prefix="/api/v1")
+app.include_router(simulations_router, prefix="/api/v1")
+app.include_router(ml_router, prefix="/api/v1")
 
 
 # Root redirect

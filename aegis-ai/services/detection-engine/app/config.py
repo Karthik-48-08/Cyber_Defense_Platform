@@ -10,6 +10,10 @@ class Settings(BaseSettings):
     service_name: str = "detection-engine"
     service_port: int = 8004
     debug: bool = False
+    simulation_lab_enabled: bool = False
+    gateway_url: str = "http://gateway:8000"
+    soc_session_origins: str = "http://127.0.0.1:13000,http://localhost:13000"
+    simulation_collector_url: str = "http://127.0.0.1:18002"
 
     # PostgreSQL
     database_url: str = Field(
@@ -51,6 +55,8 @@ class Settings(BaseSettings):
     )
 
     # ML
+    application_ml_shadow_enabled: bool = False
+    application_ml_artifact_dir: str = "ml-artifacts"
     anomaly_contamination: float = 0.05  # expected anomaly fraction
     anomaly_min_samples: int = 100        # minimum samples before model trains
     anomaly_retrain_interval: int = 3600  # seconds between retrains

@@ -30,8 +30,9 @@ def _ms_since(start: float) -> int:
 class ActionExecutor:
     """Executes ActionSteps for a given incident context."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, simulation_only: bool = False) -> None:
         self.settings = get_settings()
+        self.simulation_only = simulation_only
 
     # ── Dispatcher ───────────────────────────────────────────────────────────
 
@@ -59,7 +60,14 @@ class ActionExecutor:
                 result_data = {"error": f"Unknown action type: {step.action_type}"}
                 status = "skipped"
             else:
-                result_data = await handler(step, incident)
+                if self.simulation_only and step.action_type == "enrich_asset":
+                    result_data = {"asset_id": target, "enriched": False, "reason": "Simulation-only asset enrichment"}
+                else:
+                    result_data = await handler(step, incident)
+                if self.simulation_only:
+                    result_data.pop("reset_tokens", None)
+                    if step.action_type == "collect_logs":
+                        result_data = {"asset_id": result_data["asset_id"], "collection": "simulated"}
                 status = "success"
 
         except Exception as exc:
@@ -72,7 +80,7 @@ class ActionExecutor:
             "action_type": step.action_type,
             "target": target,
             "status": status,
-            "result_data": result_data,
+            "result_data": {**result_data, "simulated": True},
             "duration_ms": _ms_since(start),
             "executed_at": _now_iso(),
         }

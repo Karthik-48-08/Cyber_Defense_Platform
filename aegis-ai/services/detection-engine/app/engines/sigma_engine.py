@@ -124,6 +124,7 @@ class SigmaParser:
         Supported patterns:
           selection                   → single named block
           selection and not filter    → selection AND NOT filter
+          selection1 and selection2   → both blocks must match
           1 of selection*             → any selection* block matches
           all of them                 → all named blocks must match
           1 of them                   → any named block matches
@@ -158,6 +159,8 @@ class SigmaParser:
             # Handle: "sel1 and not filter1" / "sel1 or sel2" / "sel1 and sel2 and not f1"
             # Split on spaces and parse tokens
             tokens = cond.split()
+            operators = {token.lower() for token in tokens}
+            require_all = "and" in operators and "or" not in operators
             i = 0
             negate_next = False
             while i < len(tokens):
@@ -249,6 +252,7 @@ class SigmaEvaluator:
             "process_creation": ["process", "windows_event"],
             "process": ["process"],
             "network_connection": ["netflow", "network"],
+            "application": ["application"],
             "network": ["netflow", "network"],
             "dns_query": ["dns"],
             "dns": ["dns"],

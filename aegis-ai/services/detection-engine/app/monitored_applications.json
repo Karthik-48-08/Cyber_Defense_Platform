@@ -1,0 +1,16 @@
+[
+  {
+    "application_id": "aegis-demo-store",
+    "asset_id": "aegis-demo-store-local",
+    "name": "Field Supply",
+    "environment": "local-lab",
+    "port": 13010
+  },
+  {
+    "application_id": "aegis-employee-portal",
+    "asset_id": "aegis-employee-portal-local",
+    "name": "Employee Management Portal",
+    "environment": "local-lab",
+    "port": 13020
+  }
+]

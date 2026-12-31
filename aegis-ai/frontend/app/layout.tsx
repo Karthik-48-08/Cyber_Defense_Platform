@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { fetchStats, fetchAgentStats } from '@/lib/api';
 import './globals.css';
 import CopilotWidget from '@/components/CopilotWidget';
+const optionalServices = process.env.NEXT_PUBLIC_AEGIS_LEGACY_UI === 'true';
 
 interface NavCounts {
   alerts: number;
@@ -94,9 +95,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <title>Aegis AI — SOC Platform</title>
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
       </head>
       <body style={{ background: '#020817', display: 'flex', minHeight: '100vh' }}>
 
@@ -145,16 +143,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </span>
             </div>
 	<NavItem href="/" icon="◆" label="Dashboard" active={pathname === '/'} />
-  <NavItem href="/executive" icon="◇" label="Executive Summary" active={pathname === '/executive'} />
-  <NavItem href="/copilot" icon="🤖" label="AI Copilot" active={pathname === '/copilot'} />
+  <NavItem href="/applications" icon="◇" label="Monitored Applications" active={pathname === '/applications'} />
+  <NavItem href="/logs" icon="≡" label="Security Logs" active={pathname === '/logs'} />
   <NavItem href="/alerts" icon="⚡" label="Alerts" badge={counts.alerts} active={pathname === '/alerts'} />
   <NavItem href="/incidents" icon="🔴" label="Incidents" badge={counts.incidents} badgeColor="#ff8800" active={pathname === '/incidents'} />
-  <NavItem href="/tasks" icon="◎" label="Agent Tasks" badge={counts.pending} badgeColor="#f59e0b" active={pathname === '/tasks'} />
+  <NavItem href="/tasks" icon="◎" label="Response Center" badge={counts.pending} badgeColor="#f59e0b" active={pathname === '/tasks'} />
   <NavItem href="/reports" icon="📄" label="Reports & Exports" active={pathname === '/reports'} />
-<NavItem href="/timeline" icon="⏱" label="Timeline" active={pathname === '/timeline'} />
-<NavItem href="/replay" icon="⏯" label="Replay Mode" active={pathname === '/replay'} />
-<NavItem href="/graph" icon="🕸" label="Attack Graph" active={pathname === '/graph'} />
-<NavItem href="/mitre" icon="🎯" label="MITRE Coverage" active={pathname === '/mitre'} />
+            {optionalServices && <><NavItem href="/timeline" icon="⏱" label="Timeline" active={pathname === '/timeline'} />
+              <NavItem href="/graph" icon="🕸" label="Attack Graph" active={pathname === '/graph'} /></>}
+            <NavItem href="/knowledge" icon="◇" label="Threat Intel & Knowledge" active={pathname === '/knowledge'} />
             <NavItem href="/rules" icon="◈" label="Detection Rules" active={pathname === '/rules'} />
 
             <div className="px-3 pt-4 pb-2">
@@ -162,7 +159,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 Tools
               </span>
             </div>
-            <NavItem href="/simulator" icon="▶" label="Event Simulator" active={pathname === '/simulator'} />
+            <NavItem href="/simulator" icon="▶" label="Simulation Engine" active={pathname === '/simulator'} />
+            <NavItem href="/ml" icon="▥" label="ML Evaluation" active={pathname === '/ml'} />
+            <NavItem href="/agent-activity" icon="◎" label="Agent Activity" active={pathname === '/agent-activity'} />
+            <NavItem href="/login" icon="○" label="SOC Account" active={pathname === '/login'} />
           </nav>
 
           {/* System status */}
@@ -214,7 +214,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             {children}
           </div>
         </main>
-	{pathname !== '/copilot' && <CopilotWidget />}
+        {optionalServices && pathname !== '/copilot' && <CopilotWidget />}
       </body>
     </html>
   );

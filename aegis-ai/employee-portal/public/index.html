@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>People Desk | Employee Management Portal</title>
+  <link rel="stylesheet" href="/portal.css">
+  <script type="module" src="/portal.js"></script>
+</head>
+<body>
+  <header class="shell-header">
+    <a href="/" class="brand"><span class="mark" aria-hidden="true">P</span><span>People Desk</span></a>
+    <div id="account" hidden><span class="role" id="role"></span><button type="button" id="logout" class="secondary">Sign out</button></div>
+  </header>
+  <main id="login-page" class="login-page">
+    <section class="login-card" aria-labelledby="login-title">
+      <h1 id="login-title">Employee Management Portal</h1>
+      <p>Sign in to view your profile, find colleagues, and manage leave.</p>
+      <form id="login-form">
+        <label>Email<input name="email" type="email" placeholder="name@example.test" autocomplete="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Sign in</button>
+      </form>
+      <p role="status" id="login-status"></p>
+    </section>
+  </main>
+  <div class="workspace" id="workspace" hidden>
+    <nav class="section-nav" aria-label="Workspace">
+      <a href="#profile">My profile</a>
+      <a href="#directory">Directory</a>
+      <a href="#leave">My leave</a>
+      <a href="#review" id="admin-nav" hidden>Leave review</a>
+    </nav>
+    <main class="workspace-main">
+      <section class="intro" id="profile" aria-labelledby="profile-name">
+        <div class="avatar" id="profile-avatar" aria-hidden="true"></div>
+        <div><h1 id="profile-name">My profile</h1><p id="profile-title"></p><p class="profile-email" id="profile-email"></p></div>
+      </section>
+      <p id="workspace-status" role="status"></p>
+      <section id="directory" class="panel" aria-labelledby="directory-title">
+        <header class="panel-header"><h2 id="directory-title">Employee directory</h2><label class="compact">Department<select id="department"><option value="">All departments</option></select></label></header>
+        <ul class="directory" id="directory-list"></ul>
+      </section>
+      <div class="leave-panels">
+        <section id="leave" class="panel" aria-labelledby="leave-title">
+          <header class="panel-header"><h2 id="leave-title">Request leave</h2></header>
+          <form id="leave-form" class="date-form">
+            <label>Start date<input name="startDate" type="date" required></label>
+            <label>End date<input name="endDate" type="date" required></label>
+            <button type="submit">Submit request</button>
+          </form>
+          <h3>My requests</h3>
+          <ul class="work-list" id="leave-list"></ul>
+        </section>
+        <section id="review" class="panel" aria-labelledby="review-title" hidden>
+          <header class="panel-header"><h2 id="review-title">Leave review</h2></header>
+          <ul class="work-list" id="review-list"></ul>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

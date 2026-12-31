@@ -3,9 +3,13 @@ from functools import lru_cache
 
 
 class Settings(BaseSettings):
-    database_url: str = "postgresql+asyncpg://aegis:aegis_dev_password@localhost:5432/aegis"
+    database_url: str = "postgresql+asyncpg://aegis:REDACTED@localhost:5432/aegis"
     kafka_bootstrap_servers: str = "localhost:9092"
     elasticsearch_url: str = "http://localhost:9200"
+    detection_engine_url: str = "http://localhost:8004"
+    investigation_llm_enabled: bool = False
+    gateway_url: str = "http://gateway:8000"
+    soc_session_origins: str = "http://127.0.0.1:13000,http://localhost:13000"
     redis_url: str = "redis://localhost:6379"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"

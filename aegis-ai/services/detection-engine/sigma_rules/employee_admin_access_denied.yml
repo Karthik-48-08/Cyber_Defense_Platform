@@ -1,0 +1,15 @@
+title: Employee Portal Administrative Decision Denied
+id: 2be5b2de-83cd-49e4-a0fa-09489980118c
+status: experimental
+description: Records a denied administrative leave decision for the local employee portal.
+logsource:
+  category: application
+detection:
+  selection:
+    application_id: aegis-employee-portal
+    asset_id: aegis-employee-portal-local
+    category: authorization
+    operation: leave_decide
+    outcome: denied
+  condition: selection
+level: medium

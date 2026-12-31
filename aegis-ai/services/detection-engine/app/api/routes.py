@@ -17,15 +17,20 @@ GET  /models                  — ML model status
 """
 from __future__ import annotations
 
+import json
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Annotated, Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, func, desc
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import cast, select, func, desc
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.config import settings
 from app.models import Alert, Incident, DetectionRule, AlertStatus, IncidentStatus, Severity
 from app.schemas import (
     RuleRead, RuleUpdate,
@@ -37,6 +42,25 @@ from app.mitre_data import TACTICS, TACTIC_LABELS, TECHNIQUES
 
 
 router = APIRouter()
+MONITORED_APPLICATIONS = json.loads(
+    (Path(__file__).resolve().parents[1] / "monitored_applications.json").read_text(encoding="utf-8")
+)
+
+
+@router.get("/monitored-applications")
+async def list_monitored_applications(db: AsyncSession = Depends(get_db)):
+    asset_ids = [application["asset_id"] for application in MONITORED_APPLICATIONS]
+    rows = await db.execute(
+        select(Alert.asset_id, func.count(), func.count().filter(Alert.status == AlertStatus.OPEN))
+        .where(Alert.asset_id.in_(asset_ids))
+        .group_by(Alert.asset_id)
+    )
+    counts = {asset_id: (total, opened) for asset_id, total, opened in rows.all()}
+    return [
+        {**application, "alert_count": counts.get(application["asset_id"], (0, 0))[0],
+         "open_alert_count": counts.get(application["asset_id"], (0, 0))[1]}
+        for application in MONITORED_APPLICATIONS
+    ]
 
 # Pipeline injected at startup (see main.py)
 _pipeline = None
@@ -128,6 +152,8 @@ async def analyze_event(
     db: AsyncSession = Depends(get_db),
 ):
     """Submit a single normalised event for immediate detection pipeline run."""
+    if event.get("simulation_run_id"):
+        raise HTTPException(status_code=422, detail="Simulation events must enter through the telemetry collector")
     pipeline = get_pipeline()
     alerts = await pipeline.process_event(event, db)
     return {
@@ -167,7 +193,29 @@ async def get_rule(rule_id: str, db: AsyncSession = Depends(get_db)):
     return rule
 
 
-@router.patch("/rules/{rule_id}", response_model=RuleRead)
+async def require_catalog_reviewer(request: Request):
+    bearer = request.headers.get("Authorization")
+    if not bearer and (token := request.cookies.get("aegis_soc_session")):
+        if request.headers.get("Origin") not in {origin.strip() for origin in settings.soc_session_origins.split(",")}:
+            raise HTTPException(403, "SOC session origin rejected")
+        bearer = f"Bearer {token}"
+    if not bearer:
+        raise HTTPException(401, "Sign in to the SOC")
+    try:
+        async with httpx.AsyncClient(timeout=4, trust_env=False) as client:
+            response = await client.get(settings.gateway_url.rstrip("/") + "/api/v1/auth/me",
+                                        headers={"Authorization": bearer})
+        if response.status_code in {401, 403}:
+            raise HTTPException(401, "SOC session is invalid or expired")
+        response.raise_for_status()
+        user = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(503, "SOC authentication is unavailable") from None
+    if user.get("must_change_password") or user.get("role") not in {"soc_lead", "admin"}:
+        raise HTTPException(403, "SOC reviewer access required")
+
+
+@router.patch("/rules/{rule_id}", response_model=RuleRead, dependencies=[Depends(require_catalog_reviewer)])
 async def update_rule(
     rule_id: str,
     update: RuleUpdate,
@@ -187,6 +235,10 @@ async def update_rule(
 
     await db.flush()
     await db.refresh(rule)
+    effective = (rule.enabled, rule.severity.value)
+    await db.commit()
+    if _pipeline is not None:
+        _pipeline.rule_policy[rule.rule_id] = effective
     return rule
 
 # ── MITRE ATT&CK Coverage ──────────────────────────────────────────────────────
@@ -269,6 +321,10 @@ async def list_alerts(
     severity: Optional[Severity] = None,
     asset_id: Optional[str] = None,
     rule_id: Optional[str] = None,
+    category: Annotated[Optional[str], Query(pattern=r"^[a-z][a-z0-9_-]{0,63}$")] = None,
+    hours: Annotated[Optional[int], Query(ge=1, le=720)] = None,
+    simulation_run_id: Optional[uuid.UUID] = None,
+    incident_id: Optional[uuid.UUID] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
@@ -282,6 +338,14 @@ async def list_alerts(
         q = q.where(Alert.asset_id == asset_id)
     if rule_id:
         q = q.where(Alert.rule_id == rule_id)
+    if category:
+        q = q.where(Alert.evidence["category"].as_string() == category)
+    if simulation_run_id:
+        q = q.where(Alert.evidence["simulation_run_id"].as_string() == str(simulation_run_id))
+    if incident_id:
+        q = q.where(Alert.incident_id == incident_id)
+    if hours is not None:
+        q = q.where(func.coalesce(Alert.source_timestamp, Alert.created_at) >= datetime.now(timezone.utc) - timedelta(hours=hours))
     q = q.offset(skip).limit(limit).order_by(desc(Alert.created_at))
     result = await db.execute(q)
     return result.scalars().all()
@@ -321,6 +385,10 @@ async def update_alert(
 async def list_incidents(
     status: Optional[IncidentStatus] = None,
     severity: Optional[Severity] = None,
+    asset_id: Optional[str] = None,
+    category: Annotated[Optional[str], Query(pattern=r"^[a-z][a-z0-9_-]{0,63}$")] = None,
+    hours: Annotated[Optional[int], Query(ge=1, le=720)] = None,
+    simulation_run_id: Optional[uuid.UUID] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
@@ -330,6 +398,17 @@ async def list_incidents(
         q = q.where(Incident.status == status)
     if severity:
         q = q.where(Incident.severity == severity)
+    if asset_id:
+        q = q.where(cast(Incident.affected_assets, JSONB).contains([asset_id]))
+    if simulation_run_id:
+        q = q.where(Incident.extra_data["simulation_run_id"].as_string() == str(simulation_run_id))
+    if category:
+        evidence = select(Alert.id).where(Alert.incident_id == Incident.id, Alert.evidence["category"].as_string() == category)
+        if asset_id:
+            evidence = evidence.where(Alert.asset_id == asset_id)
+        q = q.where(evidence.exists())
+    if hours is not None:
+        q = q.where(Incident.last_seen >= datetime.now(timezone.utc) - timedelta(hours=hours))
     q = q.offset(skip).limit(limit).order_by(desc(Incident.created_at))
     result = await db.execute(q)
     return result.scalars().all()

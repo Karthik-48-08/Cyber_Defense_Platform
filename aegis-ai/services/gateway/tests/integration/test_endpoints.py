@@ -26,7 +26,7 @@ class TestAuthEndpoints:
     async def test_login_success(self, client: AsyncClient):
         response = await client.post(
             "/api/v1/auth/login",
-            json={"email": "admin@aegis.local", "password": "AegisAdmin@2024!"},
+            json={"email": "admin@aegis.local", "password": "REDACTED"},
         )
         assert response.status_code == 200
         data = response.json()
@@ -68,7 +68,7 @@ class TestAuthEndpoints:
         # Login to get tokens
         login_resp = await client.post(
             "/api/v1/auth/login",
-            json={"email": "admin@aegis.local", "password": "AegisAdmin@2024!"},
+            json={"email": "admin@aegis.local", "password": "REDACTED"},
         )
         refresh_token = login_resp.json()["refresh_token"]
 

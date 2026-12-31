@@ -51,6 +51,7 @@ def app():
     from contextlib import asynccontextmanager
     from fastapi import FastAPI
     from app.api.routes import router
+    from app.auth import Actor, current_actor
 
     @asynccontextmanager
     async def noop_lifespan(app):
@@ -58,6 +59,9 @@ def app():
 
     test_app = FastAPI(lifespan=noop_lifespan)
     test_app.include_router(router)
+    test_app.dependency_overrides[current_actor] = lambda: Actor(
+        id=uuid.UUID(int=1), username="verified-reviewer", role="soc_lead", must_change_password=False
+    )
     return test_app
 
 
@@ -223,6 +227,7 @@ class TestApproveReject:
 
         task = _make_task(status="pending_approval")
         mock_db = AsyncMock()
+        mock_db.add = MagicMock()
 
         result = MagicMock()
         result.scalar_one_or_none = MagicMock(return_value=task)

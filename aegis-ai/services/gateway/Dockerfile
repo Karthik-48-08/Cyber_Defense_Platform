@@ -19,29 +19,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # ---------------------------------------------------------------------------
 FROM base AS builder
 
-RUN pip install --no-cache-dir uv
-
 COPY pyproject.toml .
-RUN pip install --no-cache-dir bcrypt "pydantic[email]"
-RUN uv pip install --system --no-cache -r pyproject.toml 2>/dev/null ||\
-    pip install --no-cache-dir \
-        fastapi>=0.109.0 \
-        "uvicorn[standard]>=0.27.0" \
-        "sqlalchemy[asyncio]>=2.0.23" \
-        asyncpg>=0.29.0 \
-        alembic>=1.13.0 \
-        "python-jose[cryptography]>=3.3.0" \
-    
-        pydantic>=2.5.0 \
-        pydantic-settings>=2.1.0 \
-        "redis[hiredis]>=5.0.1" \
-        structlog>=24.1.0 \
-        httpx>=0.26.0 \
-        python-multipart>=0.0.7 \
-        aiokafka>=0.10.0 \
-        prometheus-client>=0.19.0 \
-        prometheus-fastapi-instrumentator>=6.1.0 \
-        bcrypt>=4.0.0
+RUN python -c "import subprocess,sys,tomllib; deps=tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']; subprocess.check_call([sys.executable,'-m','pip','install','--no-cache-dir',*deps])"
 
 # ---------------------------------------------------------------------------
 FROM base AS final

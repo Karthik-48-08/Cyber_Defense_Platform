@@ -55,6 +55,7 @@ class DetectionPipeline:
         self.llm = llm_engine
         self.correlator = correlator
         self.kafka_publisher = kafka_publisher
+        self.rule_policy: dict[str, tuple[bool, str]] = {}
 
         # Counters (in-memory metrics)
         self.events_processed = 0
@@ -80,12 +81,22 @@ class DetectionPipeline:
         sigma_matches = self.sigma.match_event(event)
 
         for rule in sigma_matches:
+            policy = self.rule_policy.get(rule.rule_id)
+            if policy:
+                enabled, severity = policy
+                if not enabled:
+                    continue
+                from dataclasses import replace
+                rule = replace(rule, severity=severity)
             self.sigma_hits += 1
             alert = await self._create_alert_from_sigma(rule, event, db)
             if alert:
                 created_alerts.append(alert)
 
         # ── Layer 2: ML Anomaly ────────────────────────────────────────────────
+        # Synthetic fixtures stay out of the live model's incremental training buffer.
+        if event.get("simulation_run_id"):
+            return created_alerts
         anomaly_score, is_anomaly = self.ml.score_event(event)
 
         if is_anomaly and anomaly_score > 0.7:
@@ -288,6 +299,9 @@ class DetectionPipeline:
     async def _persist_incident(self, corr_incident, triggering_alert_id, db: AsyncSession) -> None:
         """Save a correlated incident to DB and link alerts."""
         severity = SEVERITY_MAP.get(corr_incident.severity, Severity.MEDIUM)
+        run_id = None
+        if corr_incident.correlation_key.startswith("simulation:"):
+            run_id = corr_incident.correlation_key.split(":", 2)[1]
 
         incident = Incident(
             id=uuid.UUID(corr_incident.incident_id),
@@ -301,6 +315,7 @@ class DetectionPipeline:
             correlation_key=corr_incident.correlation_key,
             first_seen=corr_incident.first_seen,
             last_seen=corr_incident.last_seen,
+            extra_data={"simulation_run_id": run_id} if run_id else None,
         )
         db.add(incident)
         await db.flush()
@@ -325,7 +340,10 @@ class DetectionPipeline:
 
         # Publish to Kafka if publisher available
         if self.kafka_publisher:
-            await self.kafka_publisher.publish_incident(incident, alert_ids=corr_incident.alert_ids)
+            if run_id:
+                db.info.setdefault("simulation_incidents", []).append((incident, corr_incident.alert_ids))
+            else:
+                await self.kafka_publisher.publish_incident(incident, alert_ids=corr_incident.alert_ids)
 
     # ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -365,6 +383,8 @@ class DetectionPipeline:
             "message", "action", "status",
             "query", "dns_query",
             "file_path", "registry_key",
+            "application_id", "environment", "occurrence_id", "category", "operation", "outcome",
+            "simulation_run_id", "features",
         ]
         evidence = {}
         for f in EVIDENCE_FIELDS:

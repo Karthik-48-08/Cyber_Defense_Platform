@@ -1,0 +1,215 @@
+{
+  "incident_id": "33533be5-7e0b-49e6-a680-87100281c0ce",
+  "application_ids": [
+    "aegis-employee-portal"
+  ],
+  "simulation_run_id": "ab9c66b7-adac-4cc0-ad1a-c9d1160e9c5f",
+  "severity": "medium",
+  "investigation": {
+    "timeline": [
+      {
+        "id": "00137f37a4a374b74a8b9e0aad8ce440",
+        "occurrence_id": "adbf663c-44f6-4a01-8494-37e054479be6",
+        "timestamp": "2026-12-31T06:37:41.333979+00:00",
+        "asset_id": "aegis-employee-portal-local",
+        "application_id": "aegis-employee-portal",
+        "simulation_run_id": "ab9c66b7-adac-4cc0-ad1a-c9d1160e9c5f",
+        "category": "authentication",
+        "operation": "login",
+        "outcome": "success",
+        "features": {},
+        "alert_ids": []
+      },
+      {
+        "id": "c9b68d0aafdf0980a7f1f2ddf1a94eb9",
+        "occurrence_id": "6cf5b0c6-eeb5-439c-85be-ab87770044a3",
+        "timestamp": "2026-12-31T06:37:41.334979+00:00",
+        "asset_id": "aegis-employee-portal-local",
+        "application_id": "aegis-employee-portal",
+        "simulation_run_id": "ab9c66b7-adac-4cc0-ad1a-c9d1160e9c5f",
+        "category": "data_access",
+        "operation": "read_summary",
+        "outcome": "success",
+        "features": {
+          "record_count": 87
+        },
+        "alert_ids": [
+          "57902f5b-406e-4832-b097-06b70c3a1ce1"
+        ]
+      },
+      {
+        "id": "fb49eab01e9fb1be5660792127c3e543",
+        "occurrence_id": "720b6bb4-e348-45c6-ba97-816e2114e6bc",
+        "timestamp": "2026-12-31T06:37:41.335979+00:00",
+        "asset_id": "aegis-employee-portal-local",
+        "application_id": "aegis-employee-portal",
+        "simulation_run_id": "ab9c66b7-adac-4cc0-ad1a-c9d1160e9c5f",
+        "category": "data_access",
+        "operation": "read_summary",
+        "outcome": "success",
+        "features": {
+          "record_count": 84
+        },
+        "alert_ids": [
+          "45c91976-b6f4-4d54-b942-66aa47f96500"
+        ]
+      },
+      {
+        "id": "26f20584475185f95cf2ab151e6fa437",
+        "occurrence_id": "72a409b0-aed7-478b-928c-b62b3de99984",
+        "timestamp": "2026-12-31T06:37:41.336979+00:00",
+        "asset_id": "aegis-employee-portal-local",
+        "application_id": "aegis-employee-portal",
+        "simulation_run_id": "ab9c66b7-adac-4cc0-ad1a-c9d1160e9c5f",
+        "category": "data_access",
+        "operation": "read_summary",
+        "outcome": "success",
+        "features": {
+          "record_count": 7
+        },
+        "alert_ids": []
+      }
+    ],
+    "confirmed_event_ids": [
+      "c9b68d0aafdf0980a7f1f2ddf1a94eb9",
+      "fb49eab01e9fb1be5660792127c3e543"
+    ],
+    "uncertainty": "Observed outcomes and rule matches establish the recorded activity. Intent, compromise and downstream impact are unverified."
+  },
+  "alerts": [
+    {
+      "id": "45c91976-b6f4-4d54-b942-66aa47f96500",
+      "rule_id": "21c77cf9-eada-42a5-9993-0e209da51aa8",
+      "asset_id": "aegis-employee-portal-local",
+      "application_id": "aegis-employee-portal",
+      "severity": "medium",
+      "event_id": "fb49eab01e9fb1be5660792127c3e543",
+      "timestamp": "2026-12-31T06:37:41.335979+00:00",
+      "origin": "sigma"
+    },
+    {
+      "id": "57902f5b-406e-4832-b097-06b70c3a1ce1",
+      "rule_id": "21c77cf9-eada-42a5-9993-0e209da51aa8",
+      "asset_id": "aegis-employee-portal-local",
+      "application_id": "aegis-employee-portal",
+      "severity": "medium",
+      "event_id": "c9b68d0aafdf0980a7f1f2ddf1a94eb9",
+      "timestamp": "2026-12-31T06:37:41.334979+00:00",
+      "origin": "sigma"
+    }
+  ],
+  "knowledge": [
+    {
+      "id": "data-review-v1",
+      "title": "Review unusual data reads",
+      "excerpt": "Compare record counts with the authorized operation and expected read volume. A count threshold alone does not establish transfer or disclosure of records.",
+      "kind": "defensive_guidance",
+      "incident_id": null,
+      "source": "/api/v1/investigation-knowledge/data-review-v1",
+      "similarity": 0.7071
+    },
+    {
+      "id": "playbook-data-exfiltration-v1",
+      "title": "Aegis data-exfiltration response playbook",
+      "excerpt": "The data_exfiltration_response playbook is available when evidence and severity justify review. Record counts alone cannot establish a transfer. The lab requires approval before simulated containment.",
+      "kind": "defensive_guidance",
+      "incident_id": null,
+      "source": "/api/v1/investigation-knowledge/playbook-data-exfiltration-v1",
+      "similarity": 0.7071
+    },
+    {
+      "id": "lab-e3221177-3e85-4597-9d73-ce2d96c4c6ec",
+      "title": "Prior laboratory incident",
+      "excerpt": "A prior laboratory incident contained verified data_access telemetry.",
+      "kind": "laboratory_incident",
+      "incident_id": "e3221177-3e85-4597-9d73-ce2d96c4c6ec",
+      "source": "/api/v1/investigations/e3221177-3e85-4597-9d73-ce2d96c4c6ec/report",
+      "similarity": 1
+    }
+  ],
+  "explanation": {
+    "mode": "deterministic",
+    "severity": "medium",
+    "findings": [
+      {
+        "alert_id": "45c91976-b6f4-4d54-b942-66aa47f96500",
+        "rule_id": "21c77cf9-eada-42a5-9993-0e209da51aa8",
+        "severity": "medium",
+        "event_id": "fb49eab01e9fb1be5660792127c3e543",
+        "statement": "The rule matched a record-count threshold."
+      },
+      {
+        "alert_id": "57902f5b-406e-4832-b097-06b70c3a1ce1",
+        "rule_id": "21c77cf9-eada-42a5-9993-0e209da51aa8",
+        "severity": "medium",
+        "event_id": "c9b68d0aafdf0980a7f1f2ddf1a94eb9",
+        "statement": "The rule matched a record-count threshold."
+      }
+    ],
+    "summary": "2 persisted findings; 2 linked to verified source events.",
+    "guidance_ids": [
+      "data-review-v1",
+      "playbook-data-exfiltration-v1",
+      "lab-e3221177-3e85-4597-9d73-ce2d96c4c6ec"
+    ],
+    "uncertainty": "Observed outcomes and rule matches establish the recorded activity. Intent, compromise and downstream impact are unverified.",
+    "model_status": "disabled"
+  },
+  "response": {
+    "simulated": true,
+    "status": "completed",
+    "actions": [
+      {
+        "action_type": "kill_process",
+        "status": "success",
+        "simulated": true,
+        "executed_at": "2026-12-31T06:37:50.071983+00:00"
+      },
+      {
+        "action_type": "isolate_host",
+        "status": "success",
+        "simulated": true,
+        "executed_at": "2026-12-31T06:37:50.072486+00:00"
+      },
+      {
+        "action_type": "collect_logs",
+        "status": "success",
+        "simulated": true,
+        "executed_at": "2026-12-31T06:37:50.073075+00:00"
+      },
+      {
+        "action_type": "notify_soc",
+        "status": "success",
+        "simulated": true,
+        "executed_at": "2026-12-31T06:37:50.073520+00:00"
+      }
+    ]
+  },
+  "audit": [
+    {
+      "stage": "proposed",
+      "actor_role": null,
+      "occurred_at": "2026-12-31T06:37:48.979679+00:00"
+    },
+    {
+      "stage": "pending_approval",
+      "actor_role": null,
+      "occurred_at": "2026-12-31T06:37:48.979811+00:00"
+    },
+    {
+      "stage": "approved",
+      "actor_role": "soc_lead",
+      "occurred_at": "2026-12-31T06:37:50.041726+00:00"
+    },
+    {
+      "stage": "simulating",
+      "actor_role": "soc_lead",
+      "occurred_at": "2026-12-31T06:37:50.042109+00:00"
+    },
+    {
+      "stage": "simulated_execution",
+      "actor_role": "soc_lead",
+      "occurred_at": "2026-12-31T06:37:50.075309+00:00"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+title: Field Supply Sign-in Rate Limit Reached
+id: 4d2fc9e7-836a-4ac1-94e5-4d0076f0c8b1
+status: experimental
+description: Records when the local Field Supply storefront throttles a sign-in request.
+logsource:
+  category: application
+detection:
+  selection:
+    application_id: aegis-demo-store
+    asset_id: aegis-demo-store-local
+    category: authentication
+    operation: login
+    outcome: rate_limited
+  condition: selection
+level: low
+falsepositives:
+  - A fictional demo user repeatedly entering an incorrect password

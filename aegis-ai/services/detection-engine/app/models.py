@@ -23,6 +23,81 @@ class Base(DeclarativeBase):
     pass
 
 
+class ApplicationMLObservation(Base):
+    """Shadow evidence stored independently of alerts and response actions."""
+
+    __tablename__ = "application_ml_observations"
+
+    application_id = Column(String(64), primary_key=True)
+    asset_id = Column(String(64), primary_key=True)
+    occurrence_id = Column(String(36), primary_key=True)
+    model_version = Column(String(120), primary_key=True)
+    event_id = Column(String(255), nullable=False, index=True)
+    source_timestamp = Column(DateTime(timezone=True), nullable=False)
+    simulation_run_id = Column(String(36), index=True)
+    model_name = Column(String(40), nullable=False)
+    prediction = Column(String(44), nullable=False)
+    anomaly_score = Column(Float, nullable=False)
+    confidence = Column(Float, nullable=False)
+    signal = Column(String(12), nullable=False)
+    feature_evidence = Column(JSON, nullable=False)
+    sigma_alert_ids = Column(JSON, nullable=False)
+    observed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
+
+
+class ApplicationReceipt(Base):
+    """An application occurrence committed by the detection consumer."""
+
+    __tablename__ = "application_event_receipts"
+
+    application_id = Column(String(64), primary_key=True)
+    asset_id = Column(String(64), primary_key=True)
+    occurrence_id = Column(String(36), primary_key=True)
+    event_id = Column(String(255), nullable=False)
+    simulation_run_id = Column(String(36), index=True)
+    processed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class SimulationDetectionTiming(Base):
+    """Observed processing boundaries for accepted synthetic occurrences."""
+
+    __tablename__ = "simulation_detection_timings"
+
+    run_id = Column(String(36), primary_key=True)
+    occurrence_id = Column(String(36), primary_key=True)
+    started_at = Column(DateTime(timezone=True), nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=False)
+    duration_ms = Column(Float, nullable=False)
+
+
+class SimulationRun(Base):
+    __tablename__ = "simulation_runs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True)
+    application_id = Column(String(64), nullable=False)
+    asset_id = Column(String(64), nullable=False)
+    scenario = Column(String(40), nullable=False)
+    seed = Column(Integer, nullable=False)
+    fixture_version = Column(String(32), nullable=False)
+    status = Column(String(16), nullable=False, index=True)
+    events = Column(JSON, nullable=False)
+    truth = Column(JSON, nullable=False)
+    acknowledgments = Column(JSON, nullable=False, default=dict)
+    error = Column(String(120), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class SimulationDataset(Base):
+    __tablename__ = "simulation_datasets"
+
+    id = Column(UUID(as_uuid=True), primary_key=True)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    manifest = Column(JSON, nullable=False)
+    events = Column(JSON, nullable=False)
+    truth = Column(JSON, nullable=False)
+
+
 class Severity(str, enum.Enum):
     CRITICAL = "critical"
     HIGH = "high"

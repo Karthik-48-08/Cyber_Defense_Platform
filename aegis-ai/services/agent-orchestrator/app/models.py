@@ -79,3 +79,47 @@ class ActionLog(Base):
     executed_at = Column(DateTime(timezone=True), nullable=False, default=_now)
 
     task = relationship("AgentTask", back_populates="action_logs")
+
+
+class Investigation(Base):
+    __tablename__ = "investigations"
+
+    incident_id = Column(UUID(as_uuid=False), primary_key=True)
+    status = Column(String(24), nullable=False, default="queued", index=True)
+    generation = Column(Integer, nullable=False, default=0)
+    applications = Column(JSON, nullable=False, default=list)
+    report = Column(JSON, nullable=True)
+    response_task_id = Column(UUID(as_uuid=False), ForeignKey("agent_tasks.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)
+
+
+class ResponseAudit(Base):
+    __tablename__ = "response_audit"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(UUID(as_uuid=False), nullable=False, index=True)
+    incident_id = Column(String(255), nullable=False)
+    stage = Column(String(32), nullable=False)
+    previous_status = Column(String(32), nullable=True)
+    actor_id = Column(String(36), nullable=True)
+    actor_name = Column(String(128), nullable=True)
+    actor_role = Column(String(48), nullable=True)
+    reason = Column(String(512), nullable=True)
+    occurred_at = Column(DateTime(timezone=True), nullable=False, default=_now)
+
+
+class InvestigationStep(Base):
+    __tablename__ = "investigation_steps"
+
+    id = Column(UUID(as_uuid=False), primary_key=True, default=_uuid)
+    incident_id = Column(UUID(as_uuid=False), ForeignKey("investigations.incident_id"), nullable=False, index=True)
+    generation = Column(Integer, nullable=False)
+    role = Column(String(48), nullable=False)
+    attempt = Column(Integer, nullable=False)
+    status = Column(String(24), nullable=False)
+    error = Column(String(100), nullable=True)
+    output = Column(JSON, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=False, default=_now)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    duration_ms = Column(Integer, nullable=True)

@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import {
   fetchTasks, fetchTask, fetchTaskActions,
-  approveTask, rejectTask,
-  type AgentTask, type ActionLog,
+  approveTask, rejectTask, fetchSocSession, fetchResponseAudit,
+  type AgentTask, type ActionLog, type SocSession, type ResponseTransition,
   timeAgo, severityColor, statusColor,
 } from '@/lib/api';
 import { SeverityBadge, StatusBadge, EmptyState, LoadingSkeleton, JsonViewer } from '@/components';
@@ -12,8 +12,10 @@ import { SeverityBadge, StatusBadge, EmptyState, LoadingSkeleton, JsonViewer } f
 const STATUS_TABS = [
   { label: 'All', value: '' },
   { label: 'Pending', value: 'pending_approval' },
-  { label: 'Executing', value: 'executing' },
-  { label: 'Completed', value: 'completed' },
+  { label: 'Approved', value: 'approved' },
+  { label: 'Rejected', value: 'rejected' },
+  { label: 'Simulating', value: 'executing' },
+  { label: 'Simulated', value: 'completed' },
   { label: 'Failed', value: 'failed' },
 ];
 
@@ -37,13 +39,17 @@ export default function TasksPage() {
   const [statusTab, setStatusTab] = useState('');
   const [approving, setApproving] = useState(false);
   const [approvalNotes, setApprovalNotes] = useState('');
-  const [approvedBy, setApprovedBy] = useState('SOC Analyst');
+  const [session, setSession] = useState<SocSession>();
+  const [audit, setAudit] = useState<ResponseTransition[]>([]);
+  const [error, setError] = useState('');
+  const [incident, setIncident] = useState('');
+  const canReview = session && !session.must_change_password && ['soc_lead', 'admin'].includes(session.role);
   const [expandedAction, setExpandedAction] = useState<string | null>(null);
 
   const loadTasks = async () => {
     setLoading(true);
     try {
-      const data = await fetchTasks({ status: statusTab || undefined, limit: 100 });
+      const data = await fetchTasks({ status: statusTab || undefined, incident_id: incident || undefined, limit: 100 });
       const list = Array.isArray(data) ? data : (data as any)?.tasks || [];
       setTasks(list);
     } catch (e) {
@@ -63,27 +69,37 @@ export default function TasksPage() {
       ]);
       setSelected(task);
       setActions(acts);
+      setAudit(await fetchResponseAudit(taskId).catch(() => []));
+    } catch {
+      setError('Could not load the response task.');
     } finally {
       setDetailLoading(false);
     }
   };
 
-  useEffect(() => { loadTasks(); }, [statusTab]);
+  useEffect(() => {
+    fetchSocSession().then(setSession).catch(() => {});
+    setIncident(new URLSearchParams(location.search).get('incident_id') || '');
+  }, []);
+  useEffect(() => { loadTasks(); }, [statusTab, incident]);
   useEffect(() => {
     const interval = setInterval(() => {
       loadTasks();
       if (selected) loadDetail(selected.id);
     }, 10000);
     return () => clearInterval(interval);
-  }, [statusTab, selected?.id]);
+  }, [statusTab, selected?.id, incident]);
 
   const handleApprove = async () => {
     if (!selected) return;
     setApproving(true);
     try {
-      await approveTask(selected.id, { notes: approvalNotes, approved_by: approvedBy });
+      setError('');
+      await approveTask(selected.id, { notes: approvalNotes });
       await Promise.all([loadTasks(), loadDetail(selected.id)]);
       setApprovalNotes('');
+    } catch {
+      setError('Approval could not be recorded. Refresh the task and check your session.');
     } finally {
       setApproving(false);
     }
@@ -93,9 +109,12 @@ export default function TasksPage() {
     if (!selected) return;
     setApproving(true);
     try {
+      setError('');
       await rejectTask(selected.id, { notes: approvalNotes || 'Rejected' });
       await Promise.all([loadTasks(), loadDetail(selected.id)]);
       setApprovalNotes('');
+    } catch {
+      setError('Rejection could not be recorded. Refresh the task and check your session.');
     } finally {
       setApproving(false);
     }
@@ -109,12 +128,15 @@ export default function TasksPage() {
   };
 
   return (
-    <div className="flex gap-6" style={{ minHeight: 'calc(100vh - 64px)' }}>
+    <div className="flex flex-col gap-6 xl:flex-row" style={{ minHeight: 'calc(100vh - 64px)' }}>
       {/* Task List */}
-      <div className="flex-shrink-0 space-y-4" style={{ width: '340px' }}>
+      <div className="w-full flex-shrink-0 space-y-4 xl:w-[380px]">
         <div>
-          <h1 className="text-2xl font-bold text-white mb-1">Agent Tasks</h1>
-          <p className="text-sm" style={{ color: '#64748b' }}>Autonomous response pipeline</p>
+          <h1 className="text-2xl font-bold text-white mb-1">Response Center</h1>
+          <p className="text-sm text-slate-300">Approval-controlled laboratory simulations</p>
+          <a href="/login" className="text-sm text-cyan-300">{session ? `SOC account · ${session.username}` : 'Sign in to the SOC'}</a>
+          {incident && <p className="mt-1 break-all text-xs text-slate-400">Incident {incident}</p>}
+          {error && <p role="status" className="text-sm text-amber-300">{error}</p>}
         </div>
 
         {/* Status tabs */}
@@ -400,7 +422,9 @@ export default function TasksPage() {
             )}
 
             {/* Approval panel */}
-            {selected.status === 'pending_approval' && (
+            {selected.status === 'pending_approval' && !canReview && <p className="text-sm text-slate-300">
+              A signed-in reviewer or administrator can approve this simulation.</p>}
+            {selected.status === 'pending_approval' && canReview && (
               <div
                 className="glass rounded-xl p-5"
                 style={{ borderColor: '#f59e0b44', boxShadow: '0 0 20px rgba(245,158,11,0.1)' }}
@@ -409,15 +433,7 @@ export default function TasksPage() {
                   ⚠ Awaiting Approval
                 </h3>
                 <div className="space-y-3">
-                  <div>
-                    <label className="text-xs mb-1.5 block" style={{ color: '#64748b' }}>Approved By</label>
-                    <input
-                      className="input text-sm"
-                      value={approvedBy}
-                      onChange={e => setApprovedBy(e.target.value)}
-                      placeholder="Your name"
-                    />
-                  </div>
+                  <p className="text-sm">Reviewer · {session.username}</p>
                   <div>
                     <label className="text-xs mb-1.5 block" style={{ color: '#64748b' }}>Notes (optional)</label>
                     <textarea
@@ -434,7 +450,7 @@ export default function TasksPage() {
                       onClick={handleApprove}
                       disabled={approving}
                     >
-                      {approving ? '...' : '✓ Approve & Execute'}
+                      {approving ? 'Recording…' : 'Approve and simulate'}
                     </button>
                     <button
                       className="btn btn-danger flex-1 justify-center"
@@ -449,6 +465,14 @@ export default function TasksPage() {
             )}
 
             {/* Approval info */}
+            {audit.length > 0 && <section className="glass rounded-xl p-5">
+              <h3 className="font-semibold">Response audit history</h3>
+              <ol className="mt-2 space-y-2">{audit.map(item => <li key={item.id} className="text-sm">
+                <strong className="capitalize">{item.stage.replaceAll('_', ' ')}</strong>
+                <span className="text-slate-400"> · {item.actor_name ?? 'System'} · {new Date(item.occurred_at).toLocaleString()}</span>
+                {item.reason && <p>{item.reason}</p>}
+              </li>)}</ol>
+            </section>}
             {selected.approved_by && (
               <div className="glass rounded-xl p-4">
                 <div className="text-xs" style={{ color: '#64748b' }}>

@@ -5,11 +5,12 @@ import {
   fetchAlerts, type Alert, timeAgo, severityColor,
 } from '@/lib/api';
 import { SeverityBadge, StatusBadge, LoadingSkeleton, EmptyState, JsonViewer } from '@/components';
-const THREAT_INTEL_URL = process.env.NEXT_PUBLIC_THREAT_INTEL_URL || 'http://localhost:8009';
+const THREAT_INTEL_URL = process.env.NEXT_PUBLIC_THREAT_INTEL_URL;
 
 type IntelResult = { match_count: number; matches: any[] };
 
 async function enrichAlert(alertId: string): Promise<IntelResult | null> {
+  if (!THREAT_INTEL_URL) return null;
   try {
     const res = await fetch(`${THREAT_INTEL_URL}/api/v1/intel/alerts/${alertId}/enrich`);
     if (!res.ok) return null;
@@ -46,14 +47,19 @@ export default function AlertsPage() {
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
+  const [assetFilter, setAssetFilter] = useState<string | null>(null);
+  const [runFilter, setRunFilter] = useState('');
 
   const load = async () => {
+    if (assetFilter === null) return;
     setLoading(true);
     setError(null);
     try {
       const data = await fetchAlerts({
         severity: severity || undefined,
         status: status || undefined,
+        asset_id: assetFilter || undefined,
+        simulation_run_id: runFilter || undefined,
         skip: page * PAGE_SIZE,
         limit: PAGE_SIZE,
       });
@@ -66,7 +72,12 @@ export default function AlertsPage() {
     }
   };
 
-  useEffect(() => { load(); }, [severity, status, page]);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setAssetFilter(params.get('asset_id') ?? '');
+    setRunFilter(params.get('simulation_run_id') ?? '');
+  }, []);
+  useEffect(() => { load(); }, [severity, status, page, assetFilter, runFilter]);
   useEffect(() => {
     const toFetch = alerts.filter(a => !(a.id in intel));
     if (toFetch.length === 0) return;
@@ -104,7 +115,7 @@ export default function AlertsPage() {
         <div>
           <h1 className="text-2xl font-bold text-white mb-1">Alerts</h1>
           <p className="text-sm" style={{ color: '#64748b' }}>
-            Detection hits from Sigma rules and ML anomalies
+            {assetFilter ? `Alerts for ${assetFilter}` : 'Detection hits from Sigma rules and ML anomalies'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -231,7 +242,7 @@ export default function AlertsPage() {
                       </td>
                       <td>
                         <span className="text-xs font-mono" style={{ color: '#64748b' }}>
-                          {alert.source_log_type || '—'}
+                          {alert.rule_id === 'aegis-ml-isolation-forest' ? 'Legacy ML' : 'Sigma'} · {alert.source_log_type || '—'}
                         </span>
                       </td>
                       <td>

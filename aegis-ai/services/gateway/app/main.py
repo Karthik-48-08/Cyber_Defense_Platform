@@ -42,6 +42,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     Creates DB tables, seeds initial admin, warms up connections.
     """
     logger.info("gateway_starting", environment=settings.environment)
+    if settings.lab_auth_enabled and len(settings.jwt_secret_key) < 32:
+        raise RuntimeError("Use scripts/init-lab-auth.mjs and pass the generated environment file to Compose.")
 
     # Create tables (in production, use Alembic migrations instead)
     if settings.environment == "development":

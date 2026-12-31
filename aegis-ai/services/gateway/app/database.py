@@ -21,7 +21,7 @@ engine = create_async_engine(
     max_overflow=20,
     pool_pre_ping=True,         # Detect dead connections before using them
     pool_recycle=3600,          # Recycle connections every hour
-    echo=settings.environment == "development",  # SQL logging in dev only
+    hide_parameters=True,
 )
 
 AsyncSessionLocal = async_sessionmaker(

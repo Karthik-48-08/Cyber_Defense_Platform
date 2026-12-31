@@ -31,6 +31,7 @@ from app.agents.triage import IncidentTriageAgent
 logger = logging.getLogger(__name__)
 
 DETECTION_ENGINE_URL = os.environ.get("DETECTION_ENGINE_URL", "http://localhost:8004")
+AUTOMATED_ACTIONS = frozenset({"collect_logs", "notify_soc", "escalate_to_analyst", "enrich_asset"})
 
 
 # ── State ────────────────────────────────────────────────────────────────────
@@ -44,6 +45,8 @@ class OrchestratorState(TypedDict, total=False):
     actions_results: list[dict[str, Any]]
     final_report: dict[str, Any]
     error: Optional[str]
+    approved_by: str
+    simulation_only: bool
 
 
 # ── Node implementations ─────────────────────────────────────────────────────
@@ -110,21 +113,29 @@ async def approval_node(state: OrchestratorState) -> OrchestratorState:
     return state  # state is passed unchanged; routing logic is in the conditional edge
 
 
-def _route_after_approval(state: OrchestratorState) -> str:
-    """Edge function: route based on recommended_response_tier."""
+def can_execute_automatically(state: OrchestratorState) -> bool:
     triage = state.get("triage") or {}
     tier = triage.get("recommended_response_tier", "supervised")
-    if tier == "automated":
-        return "execute_node"
-    return END  # supervised / manual → pending human approval
+    return tier == "automated" and all(
+        step.get("action_type") in AUTOMATED_ACTIONS
+        for step in state.get("playbook_steps", [])
+    )
+
+
+def _route_after_approval(state: OrchestratorState) -> str:
+    return "execute_node" if can_execute_automatically(state) else END
 
 
 async def execute_node(state: OrchestratorState) -> OrchestratorState:
     """Run playbook steps sequentially and collect results."""
     incident = state.get("incident") or {}
     raw_steps = state.get("playbook_steps") or []
+    if not state.get("approved_by") and any(
+        step.get("action_type") not in AUTOMATED_ACTIONS for step in raw_steps
+    ):
+        raise PermissionError("Consequential response actions require approval")
 
-    executor = ActionExecutor()
+    executor = ActionExecutor(simulation_only=True) if state.get("simulation_only") else ActionExecutor()
     results: list[dict[str, Any]] = []
 
     for step_dict in raw_steps:

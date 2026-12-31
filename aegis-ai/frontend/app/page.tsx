@@ -3,11 +3,11 @@
 import { useEffect, useState } from 'react';
 import {
   fetchStats, fetchAlerts, fetchIncidents, fetchTasks, fetchAgentStats,
-  approveTask, rejectTask,
   type DetectionStats, type Alert, type Incident, type AgentTask, type AgentStats,
   timeAgo, severityColor, statusColor,
 } from '@/lib/api';
 import { SeverityBadge, StatusBadge, MetricCard, CardSkeleton, EmptyState } from '@/components';
+import MonitoredApplications from '@/components/MonitoredApplications';
 
 export default function DashboardPage() {
   const [stats, setStats] = useState<DetectionStats | null>(null);
@@ -16,8 +16,9 @@ export default function DashboardPage() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [pendingTasks, setPendingTasks] = useState<AgentTask[]>([]);
   const [loading, setLoading] = useState(true);
-  const [approving, setApproving] = useState<string | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [detectionOnline, setDetectionOnline] = useState(false);
+  const [serviceHealth, setServiceHealth] = useState<Array<{ name: string; status: string }>>([]);
 
   const load = async () => {
     try {
@@ -28,15 +29,16 @@ export default function DashboardPage() {
         fetchIncidents({ limit: 5 }),
         fetchTasks({ status: 'pending_approval', limit: 10 }),
       ]);
-      if (s.status === 'fulfilled') setStats(s.value);
-      if (as.status === 'fulfilled') setAgentStats(as.value);
-      if (al.status === 'fulfilled') setAlerts(al.value);
-      if (inc.status === 'fulfilled') setIncidents(inc.value);
-      if (tasks.status === 'fulfilled') {
-        const taskResult = tasks.value as AgentTask[] | { tasks?: AgentTask[] };
-        setPendingTasks(Array.isArray(taskResult) ? taskResult : taskResult.tasks ?? []);
+      const connected = s.status === 'fulfilled' && al.status === 'fulfilled' && inc.status === 'fulfilled';
+      setDetectionOnline(connected);
+      if (connected) {
+        setStats(s.value);
+        setAlerts(al.value);
+        setIncidents(inc.value);
+        setLastUpdated(new Date());
       }
-      setLastUpdated(new Date());
+      if (as.status === 'fulfilled') setAgentStats(as.value);
+      if (tasks.status === 'fulfilled') setPendingTasks(tasks.value);
     } finally {
       setLoading(false);
     }
@@ -44,29 +46,14 @@ export default function DashboardPage() {
 
   useEffect(() => {
     load();
-    const interval = setInterval(load, 10000);
+    const check = () => fetch('/api/service-health', { cache: 'no-store' }).then(response => {
+      if (!response.ok) throw new Error('Health unavailable');
+      return response.json();
+    }).then(setServiceHealth).catch(() => setServiceHealth([]));
+    void check();
+    const interval = setInterval(() => { load(); void check(); }, 10000);
     return () => clearInterval(interval);
   }, []);
-
-  const handleApprove = async (taskId: string) => {
-    setApproving(taskId);
-    try {
-      await approveTask(taskId, { notes: 'Approved from dashboard', approved_by: 'SOC Analyst' });
-      await load();
-    } finally {
-      setApproving(null);
-    }
-  };
-
-  const handleReject = async (taskId: string) => {
-    setApproving(taskId);
-    try {
-      await rejectTask(taskId, { notes: 'Rejected from dashboard' });
-      await load();
-    } finally {
-      setApproving(null);
-    }
-  };
 
   return (
     <div className="space-y-8">
@@ -79,8 +66,11 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs" style={{ color: '#64748b' }}>
-          <span className="status-dot live" />
-          <span suppressHydrationWarning>Last updated {lastUpdated.toLocaleTimeString()}</span>
+          {detectionOnline && <span className="status-dot live" />}
+          <span role="status">
+            {loading ? 'Connecting to detection' : detectionOnline ? 'Detection connected' : 'Detection unavailable'}
+            {lastUpdated && ` · Last updated ${lastUpdated.toLocaleTimeString()}`}
+          </span>
         </div>
       </div>
 
@@ -124,6 +114,14 @@ export default function DashboardPage() {
           </>
         )}
       </div>
+
+      <section aria-label="Backend service health" className="glass rounded-xl p-4">
+        <h2 className="mb-2 text-sm font-semibold">Backend service health</h2>
+        {serviceHealth.length ? <ul className="grid gap-2 text-sm sm:grid-cols-2 xl:grid-cols-4">{serviceHealth.map(item =>
+          <li key={item.name}>{item.name} <span className={item.status === 'online' ? 'text-emerald-300' : 'text-amber-300'}>· {item.status}</span></li>
+        )}</ul> : <p className="text-sm text-slate-400">Service health is unavailable.</p>}
+      </section>
+      <MonitoredApplications />
 
       {/* Alert Severity Breakdown */}
       <div className="glass rounded-xl p-6">
@@ -222,22 +220,9 @@ export default function DashboardPage() {
                         </span>
                       </div>
                     )}
-                    <div className="flex gap-2">
-                      <button
-                        className="btn btn-success flex-1 justify-center text-xs py-1.5"
-                        onClick={() => handleApprove(task.id)}
-                        disabled={approving === task.id}
-                      >
-                        {approving === task.id ? '...' : '✓ Approve'}
-                      </button>
-                      <button
-                        className="btn btn-danger flex-1 justify-center text-xs py-1.5"
-                        onClick={() => handleReject(task.id)}
-                        disabled={approving === task.id}
-                      >
-                        ✕ Reject
-                      </button>
-                    </div>
+                    <a className="text-sm text-cyan-300" href={"/tasks?incident_id=" + encodeURIComponent(task.incident_id)}>
+                      Review in Response Center
+                    </a>
                   </div>
                 ))}
               </div>

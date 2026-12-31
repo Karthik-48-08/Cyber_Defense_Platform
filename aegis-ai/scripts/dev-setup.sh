@@ -196,9 +196,9 @@ echo ""
 log_info "Running unit tests..."
 
 PYTHONPATH="shared/python:services/gateway" \
-POSTGRES_PASSWORD=aegis_dev_password \
+POSTGRES_PASSWORD=REDACTED \
 JWT_SECRET_KEY="test_secret_at_least_64_chars_long_for_testing_purposes_xxxxxxxxx" \
-NEO4J_PASSWORD=aegis_dev_password \
+NEO4J_PASSWORD=REDACTED \
 python3 -m pytest services/gateway/tests/unit/ -v --tb=short 2>&1 | tail -20
 
 echo ""
@@ -224,5 +224,5 @@ echo "║    Kafka UI:       docker compose --profile observability up ║"
 echo "║    Neo4j browser:  http://localhost:7474                     ║"
 echo "╚══════════════════════════════════════════════════════════════╝"
 echo ""
-log_warn "Default admin credentials: admin@aegis.local / AegisAdmin@2024!"
+log_warn "Default admin credentials: admin@aegis.local / REDACTED"
 log_warn "Change the password immediately after first login."

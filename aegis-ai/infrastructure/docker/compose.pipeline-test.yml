@@ -1,0 +1,86 @@
+services:
+  postgres:
+    container_name: !reset null
+    ports: !reset []
+    volumes:
+      - pipeline_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      start_period: 120s
+  elasticsearch:
+    container_name: !reset null
+    ports: !reset []
+    healthcheck:
+      start_period: 180s
+  zookeeper:
+    container_name: !reset null
+    environment:
+      KAFKA_HEAP_OPTS: -Xms128m -Xmx256m
+      ZOOKEEPER_MAX_SESSION_TIMEOUT: 180000
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - "exec 3<>/dev/tcp/127.0.0.1/2181; printf 'srvr' >&3; read -r version <&3; [[ $$version == 'Zookeeper version:'* ]]"
+      interval: 15s
+      timeout: 15s
+      start_period: 90s
+      retries: 5
+  kafka:
+    container_name: !reset null
+    ports: !reset []
+    environment:
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      KAFKA_ZOOKEEPER_SESSION_TIMEOUT_MS: 120000
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    healthcheck:
+      start_period: 120s
+      timeout: 30s
+  kafka-init:
+    container_name: !reset null
+    entrypoint: ["bash", "/lab/init-lab-topics.sh"]
+    command: []
+    environment:
+      KAFKA_HEAP_OPTS: -Xms32m -Xmx128m
+    volumes:
+      - ./init-lab-topics.sh:/lab/init-lab-topics.sh:ro
+  telemetry-collector:
+    container_name: !reset null
+    ports: !override ["127.0.0.1:18002:8002"]
+  redis:
+    container_name: !reset null
+    ports: !reset []
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+  gateway:
+    container_name: !reset null
+    ports: !override ["127.0.0.1:18000:8000"]
+    environment:
+      LAB_AUTH_ENABLED: "true"
+      JWT_SECRET_KEY: ${AEGIS_LAB_JWT_SECRET:-}
+      INITIAL_ADMIN_EMAIL: ${AEGIS_LAB_ADMIN_EMAIL:-admin@aegis.example.com}
+      INITIAL_ADMIN_PASSWORD: ${AEGIS_LAB_ADMIN_PASSWORD:-}
+  detection-engine:
+    container_name: !reset null
+    ports: !override ["127.0.0.1:18004:8004"]
+    environment:
+      LLM_ENABLED: "false"
+      SIMULATION_LAB_ENABLED: ${AEGIS_SIMULATION_LAB:-false}
+      SIMULATION_COLLECTOR_URL: http://telemetry-collector:8002
+      APPLICATION_ML_SHADOW_ENABLED: ${AEGIS_ML_SHADOW:-false}
+  agent-orchestrator:
+    container_name: !reset null
+    ports: !override ["127.0.0.1:18005:8005"]
+    environment:
+      OLLAMA_BASE_URL: ${AEGIS_LAB_OLLAMA_URL:-http://127.0.0.1:11434}
+      OLLAMA_MODEL: ${AEGIS_LAB_OLLAMA_MODEL:-llama3.2}
+      DETECTION_ENGINE_URL: http://detection-engine:8004
+      INVESTIGATION_LLM_ENABLED: ${AEGIS_LAB_LLM_ENABLED:-false}
+
+networks:
+  aegis-network:
+    name: !reset null
+
+volumes:
+  pipeline_postgres_data:

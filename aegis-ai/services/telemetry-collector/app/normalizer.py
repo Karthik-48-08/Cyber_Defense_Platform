@@ -18,6 +18,7 @@ class EventNormalizer:
             "dns": self._normalize_dns,
             "auth": self._normalize_auth,
             "process": self._normalize_process,
+            "application": self._normalize_application,
             "generic": self._normalize_generic,
         }
         fn = normalizers.get(source_type, self._normalize_generic)
@@ -25,7 +26,8 @@ class EventNormalizer:
         normalized["event_id"] = self._generate_event_id(normalized)
         normalized["source_type"] = source_type
         normalized["ingested_at"] = datetime.now(timezone.utc).isoformat()
-        normalized.setdefault("@timestamp", normalized["ingested_at"])
+        if not normalized.get("@timestamp"):
+            normalized["@timestamp"] = normalized["ingested_at"]
         normalized.setdefault("tags", [])
         return normalized
 
@@ -47,9 +49,10 @@ class EventNormalizer:
                 "privilege_level": "unknown",
             },
             "process": {
-                "name": raw.get("process", {}).get("name"),
+                "name": raw.get("process", {}).get("name", raw.get("ProcessName")),
                 "pid": raw.get("process", {}).get("pid"),
-                "command_line": raw.get("process", {}).get("command_line"),
+                "command_line": raw.get("process", {}).get("command_line", raw.get("CommandLine")),
+                "path": raw.get("process", {}).get("executable", raw.get("Image")),
             },
             "raw_log": str(raw),
         }
@@ -161,3 +164,20 @@ class EventNormalizer:
             "message": raw.get("message", str(raw)),
             "raw_log": str(raw),
         }
+
+    def _normalize_application(self, raw: dict) -> dict:
+        fields = ("application_id", "environment", "occurrence_id", "category", "operation", "outcome")
+        event = {field: raw[field] for field in fields}
+        normalized = {
+            "@timestamp": raw["timestamp"],
+            "event_type": "application",
+            **event,
+            "raw_log": str(event),
+        }
+        for key in ("simulation_run_id", "features"):
+            if key in raw:
+                normalized[key] = raw[key]
+        return normalized
+
+
+normalizer = EventNormalizer()

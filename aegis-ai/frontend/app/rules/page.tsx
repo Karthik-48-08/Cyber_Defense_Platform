@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { fetchRules, updateRule, type DetectionRule, timeAgo } from '@/lib/api';
+import { fetchRules, fetchSocSession, updateRule, type DetectionRule, timeAgo } from '@/lib/api';
 import { SeverityBadge, EmptyState, LoadingSkeleton } from '@/components';
 
 export default function RulesPage() {
@@ -11,25 +11,38 @@ export default function RulesPage() {
   const [toggling, setToggling] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [canEdit, setCanEdit] = useState(false);
+  const [error, setError] = useState('');
 
   const load = async () => {
     setLoading(true);
     try {
       const data = await fetchRules();
       setRules(data);
+      setError('');
+    } catch {
+      setError('The detection rules catalog is unavailable.');
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    void load();
+    fetchSocSession().then(user => setCanEdit(!user.must_change_password && ['soc_lead', 'admin'].includes(user.role)))
+      .catch(() => {});
+  }, []);
 
   const handleToggle = async (rule: DetectionRule) => {
+    if (!canEdit || toggling) return;
     setToggling(rule.rule_id);
+    setError('');
     try {
       const updated = await updateRule(rule.rule_id, { enabled: !rule.enabled });
       setRules(prev => prev.map(r => r.rule_id === rule.rule_id ? updated : r));
       if (selected?.rule_id === rule.rule_id) setSelected(updated);
+    } catch {
+      setError('Could not update the rule. Check the reviewer session and refresh the catalog.');
     } finally {
       setToggling(null);
     }
@@ -50,6 +63,7 @@ export default function RulesPage() {
   return (
     <div className="flex gap-6">
       <div className="flex-1 min-w-0 space-y-6">
+        {error && <p role="status" className="text-sm text-amber-300">{error}</p>}
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
@@ -241,7 +255,7 @@ export default function RulesPage() {
               <button
                 className={`btn text-xs ${selected.enabled ? 'btn-danger' : 'btn-success'}`}
                 onClick={() => handleToggle(selected)}
-                disabled={toggling === selected.rule_id}
+                disabled={!canEdit || toggling !== null}
               >
                 {toggling === selected.rule_id ? '...' : selected.enabled ? 'Disable' : 'Enable'}
               </button>

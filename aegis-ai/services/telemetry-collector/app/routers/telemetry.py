@@ -8,20 +8,20 @@ GET  /telemetry/stats         — ingestion statistics
 """
 from __future__ import annotations
 
-import uuid
+import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, UUID4, model_validator
 
 import sys
 sys.path.insert(0, "/shared/python")
-from aegis_common.kafka import AegisProducer, Topics
+from aegis_common.kafka import Topics
 from aegis_common.logging import get_logger
 
-from app.main import normalizer
+from app.normalizer import normalizer
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["Telemetry Ingestion"])
@@ -30,6 +30,7 @@ router = APIRouter(tags=["Telemetry Ingestion"])
 _stats: dict[str, int] = {
     "total_received": 0,
     "total_indexed": 0,
+    "total_index_errors": 0,
     "total_errors": 0,
 }
 
@@ -38,14 +39,46 @@ _stats: dict[str, int] = {
 # Request models
 # ---------------------------------------------------------------------------
 
+Slug = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
+slug_adapter = TypeAdapter(Slug)
+
+
+class ApplicationFeatures(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_count: int | None = Field(None, ge=0, le=100000, strict=True)
+    record_count: int | None = Field(None, ge=0, le=100000, strict=True)
+
+
+class ApplicationEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    application_id: Slug
+    environment: Slug
+    occurrence_id: UUID4
+    timestamp: AwareDatetime
+    category: Slug
+    operation: Slug
+    outcome: Literal["success", "invalid", "denied", "rate_limited", "conflict", "error"]
+    simulation_run_id: UUID4 | None = None
+    features: ApplicationFeatures | None = None
+
+
 class EventIngest(BaseModel):
     """Single event from an agent or log forwarder."""
     source_type: str = Field(
         ...,
-        description="Log format: windows_event | syslog | auditd | netflow | dns | auth | process | generic",
+        description="Log format: windows_event | syslog | auditd | netflow | dns | auth | process | application | generic",
     )
     asset_id: str | None = Field(None, description="Asset UUID if known")
     payload: dict[str, Any] = Field(..., description="Raw log payload")
+
+    @model_validator(mode="after")
+    def validate_application_event(self):
+        if self.source_type == "application":
+            slug_adapter.validate_python(self.asset_id)
+            self.payload = ApplicationEvent.model_validate(self.payload).model_dump(mode="json", exclude_none=True)
+        return self
 
 
 class BatchIngest(BaseModel):
@@ -70,35 +103,46 @@ async def _get_es_client():
     return settings.elasticsearch_url
 
 
+def _event_index(event: dict[str, Any]) -> str:
+    day = datetime.now(timezone.utc)
+    if event["event_type"] == "application":
+        day = datetime.fromisoformat(event["@timestamp"].replace("Z", "+00:00")).astimezone(timezone.utc)
+    return f"aegis-events-{day:%Y.%m.%d}"
+
+
 async def _index_event(es_url: str, event: dict[str, Any]) -> bool:
-    """Index a single normalized event to Elasticsearch."""
-    today = datetime.now(timezone.utc).strftime("%Y.%m.%d")
-    index = f"aegis-events-{today}"
+    """Index a normalized event under a repeatable document address."""
+    index = _event_index(event)
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(
                 f"{es_url}/{index}/_doc/{event['event_id']}",
                 json=event,
             )
-            return resp.status_code in (200, 201)
+            if resp.status_code in (200, 201):
+                return True
+            logger.warning("elasticsearch_index_rejected", status=resp.status_code)
     except Exception as e:
-        logger.error("elasticsearch_index_failed", error=str(e))
-        return False
+        logger.error("elasticsearch_index_failed", error_type=type(e).__name__, error=str(e))
+    return False
 
 
-async def _publish_to_kafka(event: dict[str, Any]) -> None:
+async def _publish_to_kafka(event: dict[str, Any]) -> bool:
     """Publish normalized event to Kafka for real-time detection."""
     try:
         from app.kafka_client import get_producer
         producer = await get_producer()
+        key = event.get("asset_id") or event.get("asset_hostname") or event.get("asset_ip")
         await producer.publish(
             topic=Topics.TELEMETRY_NORMALIZED,
             payload=event,
             source_service="telemetry-collector",
-            key=event.get("asset_id") or event.get("asset_ip"),
+            key=key if isinstance(key, str) else None,
         )
+        return True
     except Exception as e:
         logger.error("kafka_publish_failed", error=str(e))
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +173,8 @@ async def ingest_event(body: EventIngest) -> IngestResponse:
         producer = await get_producer()
         await producer.publish(
             topic=Topics.TELEMETRY_RAW,
-            payload={"source_type": body.source_type, "raw": body.payload},
+            payload={"source_type": body.source_type, "raw": body.payload,
+                     **({"asset_id": body.asset_id} if body.source_type == "application" else {})},
             source_service="telemetry-collector",
         )
     except Exception as e:
@@ -138,14 +183,12 @@ async def ingest_event(body: EventIngest) -> IngestResponse:
     # Index normalized event to Elasticsearch
     success = await _index_event(es_url, normalized)
 
-    if success:
-        # Publish normalized for detection engine
-        await _publish_to_kafka(normalized)
-        _stats["total_indexed"] += 1
+    _stats["total_indexed"] += int(success)
+    _stats["total_index_errors"] += int(not success)
+    if (success or body.source_type != "application") and await _publish_to_kafka(normalized):
         return IngestResponse(accepted=1, failed=0, event_ids=[normalized["event_id"]])
-    else:
-        _stats["total_errors"] += 1
-        return IngestResponse(accepted=0, failed=1, event_ids=[])
+    _stats["total_errors"] += 1
+    return IngestResponse(accepted=0, failed=1, event_ids=[])
 
 
 @router.post(
@@ -157,15 +200,14 @@ async def ingest_event(body: EventIngest) -> IngestResponse:
 async def ingest_batch(body: BatchIngest) -> IngestResponse:
     """
     Bulk endpoint for log shippers (Filebeat, Fluentd, Vector).
-    Processes events concurrently for throughput.
+    Indexes the batch together and acknowledges events delivered to detection.
     """
-    import asyncio
-
     _stats["total_received"] += len(body.events)
     es_url = await _get_es_client()
 
     accepted_ids: list[str] = []
-    failed = 0
+    indexed = 0
+    indexed_ids: set[str] = set()
 
     # Normalize all events
     normalized_events = []
@@ -177,20 +219,16 @@ async def ingest_batch(body: BatchIngest) -> IngestResponse:
             normalized_events.append(normalized)
         except Exception as e:
             logger.warning("normalization_failed", error=str(e))
-            failed += 1
 
     # Bulk index to Elasticsearch using _bulk API
     if normalized_events:
-        today = datetime.now(timezone.utc).strftime("%Y.%m.%d")
-        index = f"aegis-events-{today}"
-
         # Build NDJSON bulk body
         bulk_lines = []
         for event in normalized_events:
+            index = _event_index(event)
             bulk_lines.append(
                 f'{{"index":{{"_index":"{index}","_id":"{event["event_id"]}"}}}}'
             )
-            import json
             bulk_lines.append(json.dumps(event, default=str))
         bulk_body = "\n".join(bulk_lines) + "\n"
 
@@ -203,25 +241,23 @@ async def ingest_batch(body: BatchIngest) -> IngestResponse:
                 )
                 if resp.status_code == 200:
                     result = resp.json()
-                    # Count successes and failures from bulk response
                     for item in result.get("items", []):
                         idx = item.get("index", {})
                         if idx.get("status") in (200, 201):
-                            accepted_ids.append(idx.get("_id", ""))
-                        else:
-                            failed += 1
-                else:
-                    failed += len(normalized_events)
+                            indexed += 1
+                            if idx.get("_id"):
+                                indexed_ids.add(idx["_id"])
         except Exception as e:
             logger.error("bulk_index_failed", error=str(e))
-            failed += len(normalized_events)
-
-        # Publish to Kafka (fire and forget for each)
         for event in normalized_events:
-            if event["event_id"] in accepted_ids:
-                await _publish_to_kafka(event)
+            if event["source_type"] == "application" and event["event_id"] not in indexed_ids:
+                continue
+            if await _publish_to_kafka(event):
+                accepted_ids.append(event["event_id"])
 
-    _stats["total_indexed"] += len(accepted_ids)
+    failed = len(body.events) - len(accepted_ids)
+    _stats["total_indexed"] += indexed
+    _stats["total_index_errors"] += len(normalized_events) - indexed
     _stats["total_errors"] += failed
 
     logger.info(
@@ -259,6 +295,9 @@ async def search_events(
     event_type: str | None = None,
     hours: int = 24,
     size: int = 100,
+    asset_id: str | None = None,
+    category: Annotated[str | None, Query(pattern=r"^[a-z][a-z0-9_-]{0,63}$")] = None,
+    simulation_run_id: UUID4 | None = None,
 ) -> dict:
     """
     Simple event search — used by the investigation service and frontend.
@@ -270,8 +309,19 @@ async def search_events(
     must_clauses = []
     if asset_ip:
         must_clauses.append({"term": {"asset_ip": asset_ip}})
+    if asset_id:
+        must_clauses.append({"term": {"asset_id": asset_id}})
     if event_type:
         must_clauses.append({"term": {"event_type": event_type}})
+    if category:
+        must_clauses.append({"bool": {"should": [
+            {"term": {"category": category}}, {"term": {"category.keyword": category}},
+        ], "minimum_should_match": 1}})
+    if simulation_run_id:
+        key = str(simulation_run_id)
+        must_clauses.append({"bool": {"should": [
+            {"term": {"simulation_run_id": key}}, {"term": {"simulation_run_id.keyword": key}},
+        ], "minimum_should_match": 1}})
 
     must_clauses.append({
         "range": {
@@ -301,7 +351,11 @@ async def search_events(
                     "total": hits.get("total", {}).get("value", 0),
                     "events": [h["_source"] for h in hits.get("hits", [])],
                 }
+            if resp.status_code == 404 and resp.json().get("error", {}).get("type") == "index_not_found_exception":
+                return {"total": 0, "events": []}
     except Exception as e:
         logger.error("search_failed", error=str(e))
 
+    if event_type == "application":
+        raise HTTPException(status_code=503, detail="Application event search is temporarily unavailable")
     return {"total": 0, "events": []}

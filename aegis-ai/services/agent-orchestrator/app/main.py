@@ -14,8 +14,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import kafka
 from app.api.routes import router
+from app.api.investigations import router as investigation_router
 from app.config import get_settings
 from app.database import create_tables
+from app.graph.evidence import identifier
+from app.investigations import enqueue, investigation_worker
 
 logging.basicConfig(
     level=logging.INFO,
@@ -32,6 +35,7 @@ async def _incident_consumer() -> None:
     Runs without Kafka (logs warning and exits gracefully).
     """
     settings = get_settings()
+    consumer = None
     try:
         from aiokafka import AIOKafkaConsumer  # type: ignore
 
@@ -40,34 +44,50 @@ async def _incident_consumer() -> None:
             bootstrap_servers=settings.kafka_bootstrap_servers,
             group_id="agent-orchestrator-group",
             auto_offset_reset="latest",
+            enable_auto_commit=False,
             value_deserializer=lambda v: json.loads(v.decode("utf-8")),
         )
         await consumer.start()
         logger.info("Kafka consumer started on aegis.incidents.created")
 
+        from aiokafka import TopicPartition
+        from app.api.routes import _run_and_store
+        from app.database import _get_session_factory
+
+        factory = _get_session_factory()
         async for msg in consumer:
-            try:
-                incident: dict[str, Any] = msg.value
-                logger.info(
-                    "Received incident from Kafka: id=%s severity=%s",
-                    incident.get("id"),
-                    incident.get("severity"),
-                )
-                from app.api.routes import _run_and_store
-                from app.database import _get_session_factory
-
-                factory = _get_session_factory()
-                async with factory() as db:
-                    await _run_and_store(incident, db)
-            except Exception as exc:
-                logger.error("Error processing Kafka incident message: %s", exc)
-
-        await consumer.stop()
+            incident: dict[str, Any] = msg.value if isinstance(msg.value, dict) else {}
+            incident_id = identifier(incident.get("incident_id") or incident.get("id"))
+            if incident_id:
+                while True:
+                    try:
+                        async with factory() as db:
+                            if incident.get("application_ids") or incident.get("simulation_run_id"):
+                                await enqueue(db, incident_id)
+                            else:
+                                await _run_and_store(incident, db)
+                        break
+                    except Exception:
+                        logger.warning("Incident delivery could not be stored; retrying")
+                        await asyncio.sleep(2)
+            await consumer.commit({TopicPartition(msg.topic, msg.partition): msg.offset + 1})
     except Exception as exc:
         logger.warning(
             "Kafka consumer failed to start (%s) — running without Kafka consumer.",
             exc,
         )
+    finally:
+        if consumer:
+            await consumer.stop()
+
+
+async def _maintain_consumer() -> None:
+    while True:
+        try:
+            await _incident_consumer()
+        except Exception:
+            logger.warning("Incident consumer lost its connection; retrying")
+        await asyncio.sleep(3)
 
 
 @asynccontextmanager
@@ -87,17 +107,16 @@ async def lifespan(app: FastAPI):
     await kafka.init_kafka(settings.kafka_bootstrap_servers)
 
     # Start Kafka consumer in background
-    _consumer_task = asyncio.create_task(_incident_consumer())
+    _consumer_task = asyncio.create_task(_maintain_consumer())
+    worker = asyncio.create_task(investigation_worker())
 
     yield
 
     # Shutdown
-    if _consumer_task and not _consumer_task.done():
-        _consumer_task.cancel()
-        try:
-            await _consumer_task
-        except asyncio.CancelledError:
-            pass
+    for task in (_consumer_task, worker):
+        if task and not task.done():
+            task.cancel()
+    await asyncio.gather(_consumer_task, worker, return_exceptions=True)
 
     await kafka.close_kafka()
     logger.info("Agent Orchestrator shut down cleanly")
@@ -118,6 +137,7 @@ app.add_middleware(
 )
 
 app.include_router(router, tags=["agent-orchestrator"])
+app.include_router(investigation_router, tags=["investigations"])
 
 
 @app.get("/")

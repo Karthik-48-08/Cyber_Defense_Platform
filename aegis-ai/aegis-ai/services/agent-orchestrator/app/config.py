@@ -3,7 +3,7 @@ from functools import lru_cache
 
 
 class Settings(BaseSettings):
-    database_url: str = "postgresql+asyncpg://aegis:aegis_dev_password@localhost:5432/aegis"
+    database_url: str = "postgresql+asyncpg://aegis:REDACTED@localhost:5432/aegis"
     kafka_bootstrap_servers: str = "localhost:9092"
     elasticsearch_url: str = "http://localhost:9200"
     redis_url: str = "redis://localhost:6379"

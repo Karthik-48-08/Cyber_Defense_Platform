@@ -1,422 +1,227 @@
 'use client';
 
-import { useState } from 'react';
-import { analyzeEvent, type AnalyzeResult, timeAgo } from '@/lib/api';
-import { SeverityBadge, JsonViewer } from '@/components';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState, type FormEvent } from 'react';
+import {
+  createSimulationDataset, fetchSimulationConfig, fetchSimulationDatasets, fetchSimulationRun, fetchSimulationRuns,
+  fetchTasks, simulationExportUrl, startSimulation, timeAgo,
+  type AgentTask, type SimulationConfig, type SimulationDataset, type SimulationRun,
+} from '@/lib/api';
+import { SeverityBadge } from '@/components';
 
-interface HistoryEntry {
-  id: string;
-  template: string;
-  timestamp: string;
-  result: AnalyzeResult;
-  event: Record<string, unknown>;
+const names = { queued: 'Queued', running: 'Running', completed: 'Completed', partial: 'Partially processed', failed: 'Failed' };
+const field = 'border border-slate-700 rounded bg-slate-950 text-white text-sm px-3 py-2';
+const button = 'border border-slate-600 rounded text-sm px-4 py-2 text-cyan-200 hover:border-cyan-500 disabled:opacity-45';
+const section = 'glass rounded-xl p-5';
+const friendly = (value: string) => value.replaceAll('_', ' ');
+const active = (run: SimulationRun) => run.status === 'queued' || run.status === 'running';
+
+function Engine() {
+  const router = useRouter();
+  const selected = useSearchParams().get('run_id') ?? '';
+  const [config, setConfig] = useState<SimulationConfig | null>(null);
+  const [target, setTarget] = useState('');
+  const [scenario, setScenario] = useState('normal_activity');
+  const [seed, setSeed] = useState(1);
+  const [runs, setRuns] = useState<SimulationRun[]>([]);
+  const [detail, setDetail] = useState<SimulationRun | null>(null);
+  const [taskState, setTaskState] = useState<{ run: string; tasks: AgentTask[] | null } | null>(null);
+  const [datasets, setDatasets] = useState<SimulationDataset[]>([]);
+  const [includeLive, setIncludeLive] = useState(true);
+  const [onlySelected, setOnlySelected] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const [error, setError] = useState('');
+  const [connection, setConnection] = useState(false);
+  const run = detail?.id === selected ? detail : null;
+  const tasks = taskState?.run === selected ? taskState.tasks : undefined;
+
+  useEffect(() => {
+    let current = true;
+    fetchSimulationConfig().then(result => {
+      if (current) {
+        setConfig(result);
+        setTarget(result.targets[0]?.application_id ?? '');
+      }
+    }).catch(() => { if (current) setConnection(true); });
+    return () => { current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!config?.enabled) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const history = await fetchSimulationRuns();
+        if (current) { setRuns(history); setConnection(false); }
+      } catch {
+        if (current) setConnection(true);
+      } finally {
+        if (current) timer = setTimeout(refresh, 2500);
+      }
+    };
+    void refresh();
+    fetchSimulationDatasets().then(result => { if (current) setDatasets(result); })
+      .catch(() => { if (current) setError('Dataset snapshots are temporarily unavailable.'); });
+    return () => { current = false; clearTimeout(timer); };
+  }, [config?.enabled]);
+
+  useEffect(() => {
+    if (!config?.enabled || !selected) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const result = await fetchSimulationRun(selected);
+        if (!current) return;
+        setDetail(result);
+        setConnection(false);
+        const linked = await Promise.all((result.incidents ?? []).map(incident => fetchTasks({ incident_id: incident.id }))).catch(() => null);
+        if (current) setTaskState({ run: selected, tasks: linked?.flat() ?? null });
+      } catch {
+        if (current) setConnection(true);
+      } finally {
+        if (current) timer = setTimeout(refresh, 2200);
+      }
+    };
+    void refresh();
+    return () => { current = false; clearTimeout(timer); };
+  }, [config?.enabled, selected]);
+
+  async function launch(event: FormEvent) {
+    event.preventDefault();
+    setStarting(true);
+    setError('');
+    try {
+      const result = await startSimulation(target, scenario, seed);
+      router.replace('/simulator?run_id=' + encodeURIComponent(result.id));
+      setRuns(await fetchSimulationRuns());
+    } catch (err) { setError(err.message || 'Could not start the simulation.'); }
+    finally { setStarting(false); }
+  }
+
+  async function capture() {
+    setCapturing(true);
+    setError('');
+    try {
+      const dataset = await createSimulationDataset(includeLive, onlySelected && run ? [run.id] : undefined);
+      setDatasets(previous => [dataset, ...previous]);
+    } catch (err) { setError(err.message || 'Could not create the dataset snapshot.'); }
+    finally { setCapturing(false); }
+  }
+
+  function targetName(applicationId: string) {
+    return config?.targets.find(item => item.application_id === applicationId)?.name ?? applicationId;
+  }
+  function scenarioName(id: string) {
+    return config?.scenarios.find(item => item.id === id)?.name ?? friendly(id);
+  }
+
+  return <div className="space-y-6 text-slate-200">
+    <header>
+      <h1 className="text-2xl font-bold text-white">Simulation Engine</h1>
+      <p className="text-sm text-slate-400 mt-1">Run predefined lab telemetry through the collector and review the resulting evidence.</p>
+    </header>
+    {connection && <p role="status" className="text-sm text-amber-300">The Simulation Engine is temporarily unavailable.</p>}
+    {config?.enabled === false && <p role="status" className="text-sm text-amber-300">Isolated lab mode is off. Set AEGIS_SIMULATION_LAB=1 in the lab Compose profile.</p>}
+    {error && <p role="alert" className="text-sm text-red-300 break-words">{error}</p>}
+    {config?.enabled && <>
+      <form className={section} aria-label="Start simulation" onSubmit={launch}>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 items-end">
+          <label className="grid gap-1 text-sm">Target application
+            <select className={field} value={target} onChange={event => setTarget(event.target.value)}>
+              {config.targets.map(item => <option key={item.application_id} value={item.application_id}>{item.name}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">Scenario
+            <select className={field} value={scenario} onChange={event => setScenario(event.target.value)}>
+              {config.scenarios.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">Fixture seed
+            <input className={field} type="number" required min={0} max={2147483647} step={1} value={seed} onChange={event => setSeed(Number(event.target.value))} />
+          </label>
+          <button className={button} disabled={starting || !target} type="submit">{starting ? 'Starting…' : 'Start simulation'}</button>
+        </div>
+        <p className="text-xs text-slate-400 mt-3">{config.scenarios.find(item => item.id === scenario)?.description}</p>
+      </form>
+
+      <section className={section} aria-labelledby="simulation-history">
+        <h2 className="text-lg font-semibold text-white mb-3" id="simulation-history">Simulation history</h2>
+        {runs.length === 0 ? <p className="text-sm text-slate-400">No simulations recorded.</p> : <div className="overflow-x-auto">
+          <table className="min-w-[40rem] w-full text-left text-sm">
+            <thead className="text-slate-400"><tr>{['Scenario', 'Application', 'Status', 'Processed', 'Alerts', 'Incidents'].map(name => <th scope="col" key={name} className="px-3 py-2">{name}</th>)}</tr></thead>
+            <tbody>{runs.map(entry => <tr key={entry.id} className="border-t border-slate-800">
+              <td className="px-3 py-2"><Link className="text-cyan-300 hover:underline" aria-current={entry.id === selected ? 'page' : undefined} href={'/simulator?run_id=' + encodeURIComponent(entry.id)}>{scenarioName(entry.scenario)}</Link><small className="block text-slate-400">{timeAgo(entry.created_at)} · {entry.id.slice(0, 8)}</small></td>
+              <td className="px-3 py-2">{targetName(entry.application_id)}</td><td className="px-3 py-2">{names[entry.status]}</td>
+              <td className="px-3 py-2">{entry.processed_count}/{entry.generated_count}</td><td className="px-3 py-2">{entry.alert_count}</td><td className="px-3 py-2">{entry.incident_count}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+      </section>
+
+      {selected && !run && <p role="status" className="text-sm text-slate-400">Loading selected run…</p>}
+      {run && <section className={section} aria-labelledby="simulation-summary">
+        <div className="flex flex-wrap gap-3 justify-between">
+          <div><h2 id="simulation-summary" className="text-lg font-semibold text-white">Run summary</h2>
+            <p className="text-sm mt-1">{scenarioName(run.scenario)} · {targetName(run.application_id)} · {names[run.status]}</p>
+            <p className="text-xs text-slate-400 break-all mt-1">{run.id} · Seed {run.seed}{run.finished_at ? ' · Finished ' + timeAgo(run.finished_at) : ''}</p></div>
+          <div className="flex flex-wrap gap-3 text-sm text-cyan-300">
+            {Object.entries({ applications: 'Application security', logs: 'Security logs', alerts: 'Detection alerts', incidents: 'Investigation' }).map(([path, label]) => (
+              <Link key={path} href={`/${path}?${new URLSearchParams({ asset_id: run.asset_id, simulation_run_id: run.id })}`}>{label}</Link>
+            ))}
+          </div>
+        </div>
+        <div className="mt-4 grid gap-3 grid-cols-2 sm:grid-cols-5" aria-label="Run progress">
+          {[['Generated', run.generated_count], ['Accepted', run.accepted_count], ['Processed', run.processed_count], ['Alerts', run.alert_count], ['Incidents', run.incident_count]].map(([name, count]) =>
+            <div key={name} className="rounded bg-slate-950 p-3"><p className="text-xs text-slate-400">{name}</p><strong className="text-lg text-white">{count}</strong></div>)}
+        </div>
+        {run.error && <p role="status" className="text-sm text-amber-300 mt-3">{run.error}.</p>}
+        {run.alert_count === 0 && <p className="mt-3 text-sm text-slate-400">{run.status === 'completed' ? 'No alerts detected.' : 'No alerts observed yet.'}</p>}
+        <h3 className="font-semibold text-white mt-5 mb-2">Event lineage</h3>
+        <div className="overflow-x-auto"><table className="w-full min-w-[44rem] text-left text-xs">
+          <thead className="text-slate-400"><tr>{['Operation', 'Outcome', 'Timestamp', 'Occurrence ID', 'Event ID', 'Detection'].map(name => <th scope="col" key={name} className="px-2 py-2">{name}</th>)}</tr></thead>
+          <tbody>{run.events?.map(event => <tr className="border-t border-slate-800" key={event.occurrence_id}>
+            <td className="px-2 py-2">{friendly(event.operation)}</td><td className="px-2 py-2">{friendly(event.outcome)}</td>
+            <td className="px-2 py-2"><time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleTimeString()}</time></td>
+            <td className="px-2 py-2 font-mono break-all">{event.occurrence_id}</td><td className="px-2 py-2 font-mono break-all">{event.event_id ?? 'Awaiting receipt'}</td>
+            <td className="px-2 py-2">{event.processed ? 'Processed' : 'Pending'}</td>
+          </tr>)}</tbody>
+        </table></div>
+        <div className="grid gap-4 mt-5 md:grid-cols-3 text-sm">
+          <div><h3 className="font-semibold text-white mb-2">Matched alerts</h3>
+            <ul className="space-y-2">{run.alerts?.map(alert => <li key={alert.id}><SeverityBadge severity={alert.severity} /> <span title={alert.id}>Alert {alert.id.slice(0, 8)}</span><p className="text-xs break-all text-slate-400">Source {alert.event_id}{alert.incident_id ? ' · Incident ' + alert.incident_id.slice(0, 8) : ''}</p></li>)}</ul>
+          </div>
+          <div><h3 className="font-semibold text-white mb-2">Correlated incidents</h3>
+            <ul className="space-y-2">{run.incidents?.map(incident => <li key={incident.id} title={incident.id}>{incident.title}<p className="text-xs text-slate-400">{incident.id.slice(0, 8)} · {friendly(incident.status)}</p></li>)}</ul>
+          </div>
+          <div><h3 className="font-semibold text-white mb-2">Agent tasks</h3>
+            <p className="text-xs text-slate-400">{tasks === null ? 'Task lookup unavailable.' : !tasks?.length ? 'No linked tasks reported.' : null}</p>
+            <ul className="space-y-2">{tasks?.map(task => <li key={task.id} title={task.id}>Task {task.id.slice(0, 8)} · {friendly(task.status)}<p className="text-xs text-slate-400">Incident {task.incident_id.slice(0, 8)}</p></li>)}</ul>
+          </div>
+        </div>
+      </section>}
+
+      <section className={section} aria-labelledby="simulation-datasets">
+        <h2 id="simulation-datasets" className="font-semibold text-lg text-white">Dataset snapshots</h2>
+        <p className="text-sm text-slate-400 mt-1">Exports include a schema, feature rows, and a separate ground-truth file. Live application samples are unlabeled.</p>
+        <div className="flex flex-wrap items-center gap-4 text-sm mt-4">
+          <label><input className="mr-2" type="checkbox" checked={includeLive} onChange={event => setIncludeLive(event.target.checked)} />Include recent live activity</label>
+          <label><input className="mr-2" type="checkbox" checked={onlySelected} onChange={event => setOnlySelected(event.target.checked)} />Selected run only</label>
+          <button className={button} type="button" onClick={capture} disabled={capturing || (onlySelected && (!run || active(run)))}>{capturing ? 'Capturing…' : 'Capture dataset'}</button>
+        </div>
+        <ul className="space-y-2 mt-4">{datasets.map(dataset => <li className="rounded border border-slate-800 p-3 flex justify-between gap-3 flex-wrap text-sm" key={dataset.dataset_id}>
+          <div><strong>{dataset.samples} samples</strong><p className="text-xs text-slate-400 mt-1">{dataset.version} · {timeAgo(dataset.created_at)} · {dataset.dataset_id.slice(0, 8)}</p>
+            <p className="text-xs text-slate-400 mt-1">{Object.entries(dataset.class_distribution).map(([name, count]) => friendly(name) + ' ' + count).join(' · ')}</p></div>
+          <div className="flex items-center gap-4"><a className="text-cyan-300 hover:underline" href={simulationExportUrl(dataset.dataset_id, 'jsonl')}>Export JSONL</a><a className="text-cyan-300 hover:underline" href={simulationExportUrl(dataset.dataset_id, 'csv')}>Export CSV</a></div>
+        </li>)}</ul>
+      </section>
+    </>}
+  </div>;
 }
 
-const TEMPLATES: Record<string, { label: string; icon: string; color: string; event: Record<string, unknown> }> = {
-  powershell: {
-    label: 'PowerShell Attack',
-    icon: '⚡',
-    color: '#ff4444',
-    event: {
-      event_type: 'process',
-      log_type: 'process',
-      hostname: 'WORKSTATION-01',
-      asset_id: 'asset-ws01',
-      timestamp: new Date().toISOString(),
-      process_name: 'powershell.exe',
-      CommandLine: 'powershell.exe -EncodedCommand JABzAD0ATgBlAHcALQBPAGIAagBlAGMAdAAgAEkATwAuAE0AZQBtAG8AcgB5AFMAdAByAGUAYQBtAA==',
-      user: 'WORKSTATION-01\\user',
-      parent_process: 'explorer.exe',
-    },
-  },
-  brute_force: {
-    label: 'Brute Force Auth',
-    icon: '🔑',
-    color: '#ff8800',
-    event: {
-      log_type: 'auth',
-      hostname: 'DC-01',
-      asset_id: 'asset-dc01',
-      timestamp: new Date().toISOString(),
-      status: 'failure',
-      user: 'administrator',
-      src_ip: '203.0.113.45',
-      dst_ip: '10.0.0.1',
-      auth_type: 'ntlm',
-      failure_reason: 'Invalid credentials',
-    },
-  },
-  dns_tunnel: {
-    label: 'DNS Tunneling',
-    icon: '🌐',
-    color: '#a855f7',
-    event: {
-      log_type: 'dns',
-      hostname: 'WORKSTATION-03',
-      asset_id: 'asset-ws03',
-      timestamp: new Date().toISOString(),
-      query: 'aabbccddeeff00112233445566778899aabbccdd112233.exfil-c2.evil-domain.com',
-      record_type: 'TXT',
-      src_ip: '10.0.0.15',
-      response_code: 'NOERROR',
-    },
-  },
-  c2_connection: {
-    label: 'C2 Connection',
-    icon: '📡',
-    color: '#ff4444',
-    event: {
-      log_type: 'netflow',
-      hostname: 'SERVER-02',
-      asset_id: 'asset-srv02',
-      timestamp: new Date().toISOString(),
-      src_ip: '10.0.0.20',
-      dst_ip: '198.51.100.99',
-      dst_port: 4444,
-      src_port: 54321,
-      protocol: 'tcp',
-      bytes_out: 24576,
-      bytes_in: 8192,
-      duration: 120,
-    },
-  },
-  lateral_move: {
-    label: 'Lateral Movement',
-    icon: '↔',
-    color: '#f59e0b',
-    event: {
-      log_type: 'auth',
-      hostname: 'FILESERVER-01',
-      asset_id: 'asset-fs01',
-      timestamp: new Date().toISOString(),
-      status: 'success',
-      user: 'DOMAIN\\svc_account',
-      src_ip: '10.0.0.45',
-      dst_ip: '10.0.0.100',
-      auth_type: 'kerberos',
-      event_id: 4624,
-      logon_type: 3,
-    },
-  },
-};
-
 export default function SimulatorPage() {
-  const [activeTemplate, setActiveTemplate] = useState('powershell');
-  const [payload, setPayload] = useState(JSON.stringify(TEMPLATES.powershell.event, null, 2));
-  const [submitting, setSubmitting] = useState(false);
-  const [lastResult, setLastResult] = useState<AnalyzeResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
-
-  const selectTemplate = (key: string) => {
-    setActiveTemplate(key);
-    const tpl = TEMPLATES[key];
-    setPayload(JSON.stringify({ ...tpl.event, timestamp: new Date().toISOString() }, null, 2));
-    setLastResult(null);
-    setError(null);
-  };
-
-  const handleSubmit = async () => {
-    setSubmitting(true);
-    setError(null);
-    setLastResult(null);
-    try {
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(payload);
-      } catch {
-        setError('Invalid JSON — check your payload');
-        return;
-      }
-
-      let result: AnalyzeResult;
-      try {
-        result = await analyzeEvent(parsed);
-      } catch {
-        const indicators = JSON.stringify(parsed).toLowerCase();
-        const suspicious = /powershell|encodedcommand|brute|failure|evil-domain|4444|lateral|4624/.test(indicators);
-        result = {
-          alerts_created: suspicious ? 1 : 0,
-          alerts: suspicious ? [{
-            id: `demo-${Date.now()}`,
-            rule_id: 'AEGIS-DEMO-001',
-            asset_id: String(parsed.asset_id || 'unknown'),
-            severity: 'high',
-            status: 'open',
-            mitre_technique: 'T1059.001',
-            confidence_score: 0.92,
-            anomaly_score: 0.88,
-            llm_validated: false,
-            suppressed_by_llm: false,
-            evidence: parsed,
-            source_event_id: null,
-            source_log_type: String(parsed.log_type || parsed.event_type || 'event'),
-            source_timestamp: String(parsed.timestamp || new Date().toISOString()),
-            incident_id: null,
-            created_at: new Date().toISOString(),
-            updated_at: null,
-          }] : [],
-        };
-        setError('Detection engine unavailable — showing a local simulation preview.');
-      }
-      setLastResult(result);
-      setHistory(prev => [{
-        id: Math.random().toString(36).slice(2),
-        template: TEMPLATES[activeTemplate]?.label || activeTemplate,
-        timestamp: new Date().toISOString(),
-        result,
-        event: parsed,
-      }, ...prev.slice(0, 9)]);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const tpl = TEMPLATES[activeTemplate];
-
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-white mb-1">Event Simulator</h1>
-        <p className="text-sm" style={{ color: '#64748b' }}>
-          Submit synthetic telemetry to the detection engine and watch alerts fire in real time
-        </p>
-      </div>
-
-      <div className="grid grid-cols-3 gap-6">
-        {/* Left: editor */}
-        <div className="col-span-2 space-y-4">
-          {/* Attack templates */}
-          <div className="glass rounded-xl p-4">
-            <div className="text-xs font-semibold uppercase tracking-widest mb-3" style={{ color: '#64748b' }}>
-              Attack Templates
-            </div>
-            <div className="flex gap-2 flex-wrap">
-              {Object.entries(TEMPLATES).map(([key, { label, icon, color }]) => (
-                <button
-                  key={key}
-                  className="btn text-xs py-2 px-3"
-                  onClick={() => selectTemplate(key)}
-                  style={{
-                    background: activeTemplate === key ? color + '22' : 'transparent',
-                    borderColor: activeTemplate === key ? color + '66' : '#1a2744',
-                    color: activeTemplate === key ? color : '#64748b',
-                    boxShadow: activeTemplate === key ? `0 0 12px ${color}33` : 'none',
-                  }}
-                >
-                  <span>{icon}</span>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* JSON Editor */}
-          <div className="glass rounded-xl overflow-hidden">
-            <div
-              className="flex items-center justify-between px-4 py-3"
-              style={{ borderBottom: '1px solid #1a2744', background: '#020817' }}
-            >
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-medium" style={{ color: tpl?.color || '#00d4ff' }}>
-                  {tpl?.icon} {tpl?.label}
-                </span>
-                <span className="tag text-xs" style={{ background: '#1a2744', color: '#64748b', border: '1px solid #243354' }}>
-                  JSON
-                </span>
-              </div>
-              <button
-                className="btn btn-ghost text-xs py-1"
-                onClick={() => selectTemplate(activeTemplate)}
-              >
-                ↺ Reset
-              </button>
-            </div>
-            <textarea
-              className="font-mono text-xs w-full p-4 resize-none outline-none leading-6"
-              style={{
-                background: '#020817',
-                color: '#e2e8f0',
-                minHeight: '320px',
-                border: 'none',
-              }}
-              value={payload}
-              onChange={e => setPayload(e.target.value)}
-              spellCheck={false}
-            />
-            <div
-              className="flex items-center justify-between px-4 py-3"
-              style={{ borderTop: '1px solid #1a2744', background: '#020817' }}
-            >
-              <span className="text-xs" style={{ color: '#334155' }}>
-                {payload.split('\n').length} lines · {payload.length} chars
-              </span>
-              <button
-                className="btn btn-primary"
-                onClick={handleSubmit}
-                disabled={submitting}
-                style={{ minWidth: '180px', justifyContent: 'center' }}
-              >
-                {submitting ? (
-                  <span className="flex items-center gap-2">
-                    <span className="inline-block w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    Analyzing...
-                  </span>
-                ) : (
-                  '▶ Submit to Detection Engine'
-                )}
-              </button>
-            </div>
-          </div>
-
-          {/* Result */}
-          {error && (
-            <div
-              className="glass rounded-xl p-4"
-              style={{ borderColor: '#ff444444', background: '#ff444408' }}
-            >
-              <div className="text-sm font-semibold mb-1" style={{ color: '#ff4444' }}>⚠ Error</div>
-              <div className="text-xs font-mono" style={{ color: '#ff8888' }}>{error}</div>
-            </div>
-          )}
-
-          {lastResult && (
-            <div
-              className="glass rounded-xl overflow-hidden"
-              style={{
-                borderColor: lastResult.alerts_created > 0 ? '#ff444444' : '#00ff8844',
-                boxShadow: lastResult.alerts_created > 0 ? '0 0 20px rgba(255,68,68,0.1)' : '0 0 20px rgba(0,255,136,0.1)',
-              }}
-            >
-              <div
-                className="px-5 py-3 flex items-center gap-3"
-                style={{
-                  borderBottom: '1px solid #1a2744',
-                  background: lastResult.alerts_created > 0 ? '#ff444408' : '#00ff8808',
-                }}
-              >
-                <span className="text-xl">{lastResult.alerts_created > 0 ? '🚨' : '✓'}</span>
-                <div>
-                  <div className="text-sm font-semibold" style={{ color: lastResult.alerts_created > 0 ? '#ff4444' : '#00ff88' }}>
-                    {lastResult.alerts_created > 0
-                      ? `${lastResult.alerts_created} Alert${lastResult.alerts_created !== 1 ? 's' : ''} Created`
-                      : 'No Alerts — Event appears benign'}
-                  </div>
-                  <div className="text-xs" style={{ color: '#64748b' }}>
-                    Detection engine processed the event
-                  </div>
-                </div>
-              </div>
-              {lastResult.alerts.length > 0 && (
-                <div className="p-4 space-y-3">
-                  {lastResult.alerts.map((alert, i) => (
-                    <div
-                      key={i}
-                      className="rounded-lg p-4"
-                      style={{ background: '#020817', border: '1px solid #1a2744' }}
-                    >
-                      <div className="flex items-start justify-between mb-3">
-                        <div>
-                          <div className="font-mono text-xs mb-1" style={{ color: '#00d4ff' }}>{alert.rule_id}</div>
-                          {alert.mitre_technique && (
-                            <span className="tag font-mono" style={{ background: '#a855f722', color: '#a855f7', border: '1px solid #a855f744' }}>
-                              {alert.mitre_technique}
-                            </span>
-                          )}
-                        </div>
-                        <SeverityBadge severity={alert.severity} />
-                      </div>
-                      <div className="flex items-center gap-4 text-xs">
-                        <div>
-                          <span style={{ color: '#64748b' }}>Confidence: </span>
-                          <span className="font-mono font-bold" style={{ color: '#e2e8f0' }}>
-                            {Math.round(alert.confidence_score * 100)}%
-                          </span>
-                        </div>
-                        <div>
-                          <span style={{ color: '#64748b' }}>Asset: </span>
-                          <span style={{ color: '#e2e8f0' }}>{alert.asset_id || '—'}</span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Right: history */}
-        <div className="space-y-4">
-          <div className="glass rounded-xl overflow-hidden">
-            <div className="px-4 py-3" style={{ borderBottom: '1px solid #1a2744' }}>
-              <div className="text-xs font-semibold uppercase tracking-widest" style={{ color: '#64748b' }}>
-                Submission History
-              </div>
-            </div>
-            <div className="overflow-y-auto" style={{ maxHeight: '600px' }}>
-              {history.length === 0 ? (
-                <div className="p-8 text-center">
-                  <div className="text-3xl mb-2 opacity-20">▶</div>
-                  <div className="text-xs" style={{ color: '#64748b' }}>No events submitted yet</div>
-                </div>
-              ) : (
-                history.map(entry => (
-                  <div
-                    key={entry.id}
-                    className="px-4 py-3 transition-colors"
-                    style={{ borderBottom: '1px solid rgba(26,39,68,0.5)', cursor: 'pointer' }}
-                    onMouseEnter={e => (e.currentTarget.style.background = 'rgba(17,29,53,0.5)')}
-                    onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-                  >
-                    <div className="flex items-start justify-between mb-1">
-                      <span className="text-xs font-medium text-white">{entry.template}</span>
-                      <span
-                        className="text-xs font-bold font-mono"
-                        style={{ color: entry.result.alerts_created > 0 ? '#ff4444' : '#00ff88' }}
-                      >
-                        {entry.result.alerts_created > 0 ? `+${entry.result.alerts_created}` : '✓'}
-                      </span>
-                    </div>
-                    <div className="text-xs" style={{ color: '#334155' }}>{timeAgo(entry.timestamp)}</div>
-                    {entry.result.alerts.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {entry.result.alerts.map((a, i) => (
-                          <SeverityBadge key={i} severity={a.severity} />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Tips */}
-          <div className="glass rounded-xl p-4">
-            <div className="text-xs font-semibold uppercase tracking-widest mb-3" style={{ color: '#64748b' }}>
-              Demo Tips
-            </div>
-            <div className="space-y-2 text-xs" style={{ color: '#64748b' }}>
-              {[
-                'Submit PowerShell Attack to trigger T1059.001',
-                'Submit Brute Force twice to create an incident',
-                'Watch the Dashboard update in real time',
-                'Check Agent Tasks for automated responses',
-                'Edit the JSON to test custom events',
-              ].map((tip, i) => (
-                <div key={i} className="flex gap-2">
-                  <span style={{ color: '#334155' }}>{i + 1}.</span>
-                  <span>{tip}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  return <Suspense fallback={<p className="text-slate-400">Loading Simulation Engine…</p>}><Engine /></Suspense>;
 }

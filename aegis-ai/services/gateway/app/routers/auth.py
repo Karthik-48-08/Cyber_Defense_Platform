@@ -5,7 +5,7 @@ POST /auth/login, /auth/refresh, /auth/logout, GET /auth/me
 from typing import Annotated
 
 import redis.asyncio as aioredis
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 import sys
 sys.path.insert(0, "/shared/python")
@@ -86,3 +86,21 @@ async def logout(
 async def get_me(current_user: CurrentUser) -> UserRead:
     """Return the authenticated user's profile."""
     return UserRead.model_validate(current_user)
+
+
+@router.post("/change-password")
+async def change_password(
+    body: ChangePasswordRequest, current_user: CurrentUser, request: Request, db: DBSession,
+    redis: Annotated[aioredis.Redis, Depends(get_redis)],
+    settings: Annotated[GatewaySettings, Depends(get_settings)],
+) -> dict:
+    from aegis_common.auth import decode_token, hash_password, verify_password
+
+    if len(body.new_password.encode()) > 72 or not verify_password(body.current_password, current_user.hashed_password):
+        raise HTTPException(422, "Password change could not be validated")
+    current_user.hashed_password = hash_password(body.new_password)
+    current_user.must_change_password = False
+    token = request.headers["Authorization"].split(maxsplit=1)[1]
+    payload = decode_token(token, settings.jwt_secret_key, settings.jwt_algorithm, expected_type="access")
+    await AuthService(db, redis, settings).logout(current_user, payload.jti)
+    return {"message": "Password changed. Sign in again."}

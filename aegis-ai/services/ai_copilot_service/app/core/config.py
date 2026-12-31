@@ -2,7 +2,7 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    DATABASE_URL: str = "postgresql+asyncpg://aegis:aegis_dev_password@localhost:5432/aegis"
+    DATABASE_URL: str = "postgresql+asyncpg://aegis:REDACTED@localhost:5432/aegis"
 
     DETECTION_ENGINE_URL: str = "http://localhost:8004"
     THREAT_INTEL_URL: str = "http://localhost:8009"

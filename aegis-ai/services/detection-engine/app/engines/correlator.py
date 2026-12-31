@@ -119,14 +119,18 @@ class AlertCorrelator:
         """
         async with self._lock:
             incidents: list[CorrelatedIncident] = []
+            run_id = alert.evidence.get("simulation_run_id")
 
             # Strategy 1: Asset-based correlation
             if alert.asset_id:
-                key = f"asset:{alert.asset_id}"
+                key = f"simulation:{run_id}:asset:{alert.asset_id}" if run_id else f"asset:{alert.asset_id}"
                 bucket = self._get_or_create_bucket(key, "asset")
                 bucket.add(alert)
                 if incident := self._maybe_close_bucket(bucket, trigger="new_alert"):
                     incidents.append(incident)
+
+            if run_id:
+                return incidents
 
             # Strategy 2: Technique-based correlation
             if alert.mitre_technique:

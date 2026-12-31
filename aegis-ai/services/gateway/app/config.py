@@ -11,6 +11,7 @@ from aegis_common.config import BaseServiceSettings
 class GatewaySettings(BaseServiceSettings):
     service_name: str = "gateway"
     service_port: int = 8000
+    lab_auth_enabled: bool = False
 
     # Internal service URLs (used for proxying/health checks)
     asset_discovery_url: str = "http://asset-discovery:8001"
@@ -29,7 +30,7 @@ class GatewaySettings(BaseServiceSettings):
 
     # Initial admin account (created on first startup)
     initial_admin_email: str = "admin@aegis.local"
-    initial_admin_password: str = "AegisAdmin@2024!"  # Must change on first login
+    initial_admin_password: str = "REDACTED"  # Must change on first login
 
 
 @lru_cache

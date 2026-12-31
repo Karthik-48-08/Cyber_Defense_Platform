@@ -22,6 +22,9 @@ async def create_initial_admin(settings) -> None:
     Create the default admin account on first startup.
     Skips if admin already exists.
     """
+    if not settings.initial_admin_password:
+        logger.info("initial_admin_not_configured")
+        return
     engine = create_async_engine(settings.database_url)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 

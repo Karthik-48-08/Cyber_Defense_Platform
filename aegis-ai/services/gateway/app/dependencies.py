@@ -114,6 +114,8 @@ def require_role(minimum_role: UserRole):
         ):
     """
     async def _check(current_user: CurrentUser) -> None:
+        if current_user.must_change_password:
+            raise HTTPException(403, "Password change required")
         role_hierarchy = [
             UserRole.READ_ONLY,
             UserRole.EXECUTIVE,

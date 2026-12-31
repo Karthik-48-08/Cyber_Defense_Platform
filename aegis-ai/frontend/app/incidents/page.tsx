@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { fetchIncidents, type Incident, timeAgo, severityColor } from '@/lib/api';
+import { fetchIncidents, fetchMonitoredApplications, type MonitoredApplication, type Incident, timeAgo, severityColor } from '@/lib/api';
+import InvestigationPanel from '@/components/InvestigationPanel';
 import { SeverityBadge, StatusBadge, EmptyState, LoadingSkeleton } from '@/components';
 
 const MITRE_DESCRIPTIONS: Record<string, string> = {
@@ -25,6 +26,9 @@ export default function IncidentsPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [severityFilter, setSeverityFilter] = useState('');
   const [search, setSearch] = useState('');
+  const [asset, setAsset] = useState('');
+  const [run, setRun] = useState('');
+  const [apps, setApps] = useState<MonitoredApplication[]>([]);
 
   const load = async () => {
     setLoading(true);
@@ -33,6 +37,8 @@ export default function IncidentsPage() {
       const data = await fetchIncidents({
         status: statusFilter || undefined,
         severity: severityFilter || undefined,
+        asset_id: asset || undefined,
+        simulation_run_id: run || undefined,
         limit: 100,
       });
       setIncidents(data);
@@ -43,18 +49,24 @@ export default function IncidentsPage() {
     }
   };
 
-  useEffect(() => { load(); }, [statusFilter, severityFilter]);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    setAsset(params.get('asset_id') || '');
+    setRun(params.get('simulation_run_id') || '');
+    fetchMonitoredApplications().then(setApps).catch(() => {});
+  }, []);
+  useEffect(() => { load(); }, [statusFilter, severityFilter, asset, run]);
   useEffect(() => {
     const interval = setInterval(load, 10000);
     return () => clearInterval(interval);
-  }, [statusFilter, severityFilter]);
+  }, [statusFilter, severityFilter, asset, run]);
 
   const filtered = search
     ? incidents.filter(i => i.title.toLowerCase().includes(search.toLowerCase()))
     : incidents;
 
   return (
-    <div className="flex gap-6 h-full" style={{ minHeight: 'calc(100vh - 64px)' }}>
+    <div className="flex flex-col gap-6 xl:flex-row h-full" style={{ minHeight: 'calc(100vh - 64px)' }}>
       {/* Main panel */}
       <div className="flex-1 space-y-6 min-w-0">
         {/* Header */}
@@ -68,6 +80,12 @@ export default function IncidentsPage() {
 
         {/* Filters */}
         <div className="glass rounded-xl p-4 flex gap-3 flex-wrap">
+          <select aria-label="Monitored application" className="input text-sm" value={asset}
+            onChange={event => { setSelected(null); setRun(''); setAsset(event.target.value); }}>
+            <option value="">All Applications</option>
+            {apps.map(app => <option key={app.asset_id} value={app.asset_id}>{app.name}</option>)}
+          </select>
+          {run && <a href={`/simulator?run_id=${encodeURIComponent(run)}`} className="break-all text-xs text-cyan-300">Simulation {run}</a>}
           <input
             className="input text-sm"
             style={{ maxWidth: '220px' }}
@@ -214,8 +232,7 @@ export default function IncidentsPage() {
       {/* Detail panel */}
       {selected && (
         <div
-          className="glass rounded-xl overflow-hidden flex-shrink-0"
-          style={{ width: '380px', alignSelf: 'flex-start', position: 'sticky', top: '0' }}
+          className="glass w-full rounded-xl overflow-hidden flex-shrink-0 xl:sticky xl:top-0 xl:w-[420px]"
         >
           <div
             className="px-5 py-4 flex items-center justify-between"
@@ -289,6 +306,8 @@ export default function IncidentsPage() {
                 ))}
               </div>
             </div>
+
+            <InvestigationPanel key={selected.id} id={selected.id} />
 
             {/* Correlation key */}
             {selected.correlation_key && (
